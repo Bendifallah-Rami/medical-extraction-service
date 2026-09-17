@@ -20,6 +20,9 @@ dependencies = [
 [tool.pyrefly]
 search_path = ["."]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
