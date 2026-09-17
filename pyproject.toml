@@ -16,12 +16,13 @@ dependencies = [
     "easyocr>=1.7.1",
 ]
 
-[project.scripts]
-medical-extraction-service = "medical_extraction_service:main"
-
-[build-system]
-requires = ["uv_build>=0.12.3,<0.13.0"]
-build-backend = "uv_build"
 
 [tool.pyrefly]
 search_path = ["."]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]
