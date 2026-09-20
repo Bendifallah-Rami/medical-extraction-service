@@ -14,6 +14,9 @@ dependencies = [
     "pdfplumber>=0.11.0",
     "pytesseract>=0.3.10",
     "easyocr>=1.7.1",
+    "opencv-python-headless>=5.0.0.93",
+    "pillow>=12.3.0",
+    "langdetect>=1.0.9",
 ]
 
 
