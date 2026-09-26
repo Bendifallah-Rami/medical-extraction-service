@@ -9,9 +9,11 @@ Covers:
 """
 
 import io
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from app.models.schemas import ContentItem, ExtractionResult
 from main import app
 
 client = TestClient(app)
@@ -35,8 +37,22 @@ class TestHealth:
 
 
 class TestExtractDocument:
-    def test_success_returns_standard_envelope(self):
+    @patch("app.api.routes.extract_document")
+    def test_success_returns_standard_envelope(self, mock_extract):
         """Upload a .pdf → 200 with success=True and content list."""
+        mock_extract.return_value = ExtractionResult(
+            pages_count=1,
+            extraction_method="mock",
+            content=[
+                ContentItem(
+                    type="label",
+                    label="Stub",
+                    value="Mocked",
+                    confidence=1.0,
+                    source="mock"
+                )
+            ]
+        )
         fake_pdf = io.BytesIO(b"%PDF-1.4 fake content")
         response = client.post(
             "/extract/document",
@@ -59,8 +75,12 @@ class TestExtractDocument:
         assert "confidence" in item
         assert "source" in item
 
-    def test_auto_generates_request_id(self):
+    @patch("app.api.routes.extract_document")
+    def test_auto_generates_request_id(self, mock_extract):
         """Omit request_id → should auto-generate a UUID."""
+        mock_extract.return_value = ExtractionResult(
+            pages_count=1, extraction_method="mock", content=[]
+        )
         fake_pdf = io.BytesIO(b"%PDF-1.4 fake content")
         response = client.post(
             "/extract/document",
@@ -114,8 +134,12 @@ class TestExtractDocument:
         assert body["success"] is False
         assert body["error"]["code"] == "UNSUPPORTED_FORMAT"
 
-    def test_response_contains_extraction_metadata(self):
+    @patch("app.api.routes.extract_document")
+    def test_response_contains_extraction_metadata(self, mock_extract):
         """Successful response includes pages_count and extraction_method."""
+        mock_extract.return_value = ExtractionResult(
+            pages_count=3, extraction_method="mock_method", content=[]
+        )
         fake_pdf = io.BytesIO(b"%PDF-1.4 fake content")
         response = client.post(
             "/extract/document",

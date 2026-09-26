@@ -1,5 +1,5 @@
 """
-Tests for app/orchestrator.py
+Tests for app.parsing.orchestrator.py
 
 Tests cover:
   - Unsupported format raises ValueError(UNSUPPORTED_FORMAT)
@@ -18,7 +18,7 @@ import numpy as np
 import pymupdf
 from unittest.mock import patch, MagicMock
 
-from app.orchestrator import extract_document
+from app.parsing.orchestrator import extract_document
 from app.models.schemas import ContentItem, ExtractionResult
 from app.parsing.detector import DocumentType
 
@@ -158,7 +158,7 @@ class TestImageRouting:
         mock_result = _make_extraction_result()
         png_bytes = _make_fake_png_bytes()
 
-        with patch("app.orchestrator.extract_ocr", return_value=mock_result) as mock_ocr:
+        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_result) as mock_ocr:
             result = extract_document(png_bytes, "scan.png")
 
         assert isinstance(result, ExtractionResult)
@@ -169,7 +169,7 @@ class TestImageRouting:
         mock_result = _make_extraction_result(method="ocr")
         png_bytes = _make_fake_png_bytes()
 
-        with patch("app.orchestrator.extract_ocr", return_value=mock_result):
+        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_result):
             result = extract_document(png_bytes, "image.png")
 
         assert result.extraction_method == "ocr"
@@ -195,7 +195,7 @@ class TestScannedPdfRouting:
         pdf_bytes = _make_blank_pdf(pages=2)
         mock_result = _make_extraction_result()
 
-        with patch("app.orchestrator.extract_ocr", return_value=mock_result):
+        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_result):
             result = extract_document(pdf_bytes, "scanned.pdf")
 
         assert isinstance(result, ExtractionResult)
@@ -206,7 +206,7 @@ class TestScannedPdfRouting:
         pdf_bytes = _make_blank_pdf(pages=3)
         mock_result = _make_extraction_result()
 
-        with patch("app.orchestrator.extract_ocr", return_value=mock_result):
+        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_result):
             result = extract_document(pdf_bytes, "scanned.pdf")
 
         assert result.pages_count == 3
@@ -222,7 +222,7 @@ class TestScannedPdfRouting:
             items=[_make_content_item(label="b0")]
         )
 
-        with patch("app.orchestrator.extract_ocr", return_value=mock_result):
+        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_result):
             result = extract_document(pdf_bytes, "scanned.pdf")
 
         labels = [item.label for item in result.content]
@@ -240,7 +240,7 @@ class TestScannedPdfRouting:
 
         # OCR raises ValueError for each blank page → orchestrator collects 0 items
         with patch(
-            "app.orchestrator.extract_ocr",
+            "app.parsing.orchestrator.extract_ocr",
             side_effect=ValueError("[TEXT_NOT_FOUND] no text"),
         ):
             with pytest.raises(ValueError, match="TEXT_NOT_FOUND"):
@@ -259,7 +259,7 @@ class TestScannedPdfRouting:
 
         # Page 0: success, Page 1: no text (skip), Page 2: success
         with patch(
-            "app.orchestrator.extract_ocr",
+            "app.parsing.orchestrator.extract_ocr",
             side_effect=[good_result, no_text_error, good_result],
         ):
             result = extract_document(pdf_bytes, "mixed_scan.pdf")
@@ -288,7 +288,7 @@ class TestOutputHomogeneity:
         # OCR path (mocked)
         mock_ocr_result = _make_extraction_result()
         png_bytes = _make_fake_png_bytes()
-        with patch("app.orchestrator.extract_ocr", return_value=mock_ocr_result):
+        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_ocr_result):
             ocr_result = extract_document(png_bytes, "scan.png")
 
         # Both must have the same fields

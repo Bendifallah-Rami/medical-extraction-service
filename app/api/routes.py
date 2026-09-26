@@ -9,6 +9,7 @@ Endpoints
 """
 
 import logging
+import re
 import uuid
 
 from fastapi import APIRouter, Form, UploadFile
@@ -20,14 +21,11 @@ from app.models.schemas import (
     ErrorCode,
     ExtractionResult,
 )
-from app.parsing.native import extract_document
+from app.parsing.orchestrator import extract_document
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-# Extensions accepted in Phase 1a (PDF only; images added in Phase 1b)
-ALLOWED_EXTENSIONS: set[str] = {".pdf"}
 
 
 # ---------------------------------------------------------------------------
@@ -83,20 +81,8 @@ async def extract_document_endpoint(
     - Wraps the result in the standard ``DocumentResponse`` envelope.
     """
 
-    # --- Validate extension ---------------------------------------------------
+    # --- Format is validated by the orchestrator ---
     filename = file.filename or ""
-    suffix = _get_extension(filename)
-
-    if suffix not in ALLOWED_EXTENSIONS:
-        raise ExtractionError(
-            code=ErrorCode.UNSUPPORTED_FORMAT,
-            message=(
-                f"File format '{suffix}' is not supported. "
-                f"Accepted formats: {', '.join(sorted(ALLOWED_EXTENSIONS))}."
-            ),
-            request_id=request_id,
-            status_code=400,
-        )
 
     # --- Read bytes & validate non-empty -------------------------------------
     file_bytes = await file.read()
@@ -109,11 +95,47 @@ async def extract_document_endpoint(
             status_code=400,
         )
 
-    # --- Call extraction (stub for now) --------------------------------------
+    # --- Call extraction --------------------------------------
     try:
-        result: ExtractionResult = extract_document(file_bytes, filename)
-    except Exception as exc:
+        result: ExtractionResult = extract_document(
+            file_bytes, filename, request_id=request_id
+        )
+    except (ValueError, RuntimeError) as exc:
         logger.exception("Extraction failed for file '%s'", filename)
+        error_msg = str(exc)
+        
+        # Try to parse the [ERROR_CODE] prefix from the exception message
+        match = re.match(r"^\[([A-Z_]+)\]\s*(.*)", error_msg)
+        code = ErrorCode.INTERNAL_ERROR
+        message = error_msg
+        status_code = 500
+        
+        if match:
+            parsed_code = match.group(1)
+            message = match.group(2)
+            try:
+                code = ErrorCode(parsed_code)
+                # Map specific codes to HTTP status
+                if code in (
+                    ErrorCode.UNSUPPORTED_FORMAT, 
+                    ErrorCode.DOCUMENT_UNREADABLE, 
+                    ErrorCode.TEXT_NOT_FOUND
+                ):
+                    status_code = 400
+                elif code == ErrorCode.OCR_LOW_CONFIDENCE:
+                    status_code = 422
+            except ValueError:
+                # If the code isn't in our enum, fall back to internal error
+                pass
+                
+        raise ExtractionError(
+            code=code,
+            message=message,
+            request_id=request_id,
+            status_code=status_code,
+        ) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error for file '%s'", filename)
         raise ExtractionError(
             code=ErrorCode.INTERNAL_ERROR,
             message=f"Extraction failed: {exc}",

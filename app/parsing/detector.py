@@ -242,7 +242,7 @@ def _detect_pdf_type(file_bytes: bytes, *, request_id: str = "-") -> DocumentTyp
 
     # --- Rule 1: first page fast-check ---
     first_page_text = pdf[0].get_text("text")
-    first_page_chars = _count_non_blank_chars(first_page_text)
+    first_page_chars = _count_non_blank_chars(first_page_text)  # type: ignore[arg-type]
 
     logger.debug(
         "First page non-blank chars: %d (threshold: %d)",
@@ -259,7 +259,7 @@ def _detect_pdf_type(file_bytes: bytes, *, request_id: str = "-") -> DocumentTyp
     total_chars = first_page_chars
     for page_index in range(1, page_count):
         page_text = pdf[page_index].get_text("text")
-        total_chars += _count_non_blank_chars(page_text)
+        total_chars += _count_non_blank_chars(page_text)  # type: ignore[arg-type]
 
     pdf.close()
 
