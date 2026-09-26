@@ -5,7 +5,7 @@ Single entry point for the MS1 extraction pipeline.
 This is the ONLY function Rami (Dev B) calls from the API endpoint.
 
 Usage (from Rami's route):
-    from app.orchestrator import extract_document
+    from app.parsing.orchestrator import extract_document
 
     result = extract_document(file_bytes, filename, request_id=request_id)
     # result is always ExtractionResult regardless of document type

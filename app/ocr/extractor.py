@@ -68,9 +68,9 @@ pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
 # Constants
 # ---------------------------------------------------------------------------
 
-# Tesseract language string — French + English combined.
-# "fra+eng" tells Tesseract to use both language models simultaneously.
-TESSERACT_LANG: str = "fra+eng"
+# Tesseract language string — Arabic + French + English combined.
+# "ara+fra+eng" tells Tesseract to use all three language models simultaneously.
+TESSERACT_LANG: str = "ara+fra+eng"
 
 # Tesseract Page Segmentation Mode.
 # PSM 6 = "Assume a single uniform block of text."
@@ -465,7 +465,7 @@ def run_easyocr(
     image : np.ndarray
         Preprocessed image (uint8).
     langs : list[str], optional
-        Language codes for EasyOCR. Defaults to ["fr", "en"].
+        Language codes for EasyOCR. Defaults to ["ar", "fr", "en"].
     request_id : str
         Tracing ID.
 
@@ -484,7 +484,7 @@ def run_easyocr(
     import easyocr  # Imported here to defer the heavy model loading
 
     if langs is None:
-        langs = ["fr", "en"]
+        langs = ["ar", "fr", "en"]
 
     # Use a cached Reader instance (module-level) to avoid reloading
     # the neural network model on every call
@@ -539,7 +539,7 @@ def _get_easyocr_reader(langs: list[str]) -> Any:
     Parameters
     ----------
     langs : list[str]
-        Language codes (e.g. ["fr", "en"]).
+        Language codes (e.g. ["ar", "fr", "en"]).
 
     Returns
     -------
