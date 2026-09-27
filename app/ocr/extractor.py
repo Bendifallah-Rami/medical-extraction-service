@@ -92,6 +92,77 @@ SOURCE_EASYOCR: str = "ocr_easyocr"
 # ExtractionResult.extraction_method identifier
 EXTRACTION_METHOD_OCR: str = "ocr"
 
+# ---------------------------------------------------------------------------
+# Medical label detection (section 5.3)
+# ---------------------------------------------------------------------------
+
+MEDICAL_LABEL_KEYWORDS: set[str] = {
+    # --- French ---
+    "nom", "prénom", "prenom", "date de naissance", "sexe", "âge", "age",
+    "adresse", "téléphone", "telephone", "tel",
+    "diagnostic", "diagnostique", "traitement", "posologie",
+    "ordonnance", "prescription", "médecin", "medecin", "docteur",
+    "patient", "numéro", "numero", "n° dossier", "n°",
+    "date", "résultat", "resultat", "résultats", "resultats",
+    "antécédents", "antecedents", "allergie", "allergies",
+    "observation", "observations", "examen", "examens",
+    "analyse", "analyses", "biologie", "radiologie",
+    "groupe sanguin", "poids", "taille", "tension",
+    "motif de consultation", "motif",
+    # --- English ---
+    "name", "first name", "last name", "date of birth", "dob", "gender",
+    "address", "phone", "diagnosis", "treatment", "dosage",
+    "doctor", "physician", "result", "results",
+    "history", "allergy", "allergies",
+    "weight", "height", "blood pressure",
+}
+
+
+def _is_label_candidate(text: str) -> bool:
+    """Check if text looks like a field label (medical keyword or ALL-CAPS header)."""
+    normalized = text.lower().strip().rstrip(":")
+    if normalized in MEDICAL_LABEL_KEYWORDS:
+        return True
+    if len(text) < 40 and text.isupper():
+        return True
+    return False
+
+
+def _try_reconstruct_table(lines: list[str]) -> str | None:
+    """
+    Best-effort table reconstruction from OCR text lines.
+
+    Detects tabular patterns (multiple whitespace-separated columns on
+    consecutive lines with similar column counts) and reconstructs them
+    as tab-separated values.
+
+    Returns the reconstructed table text or None if not tabular.
+    """
+    import re
+
+    if len(lines) < 2:
+        return None
+
+    # Split each line by 2+ whitespace chars to detect columns
+    parsed = [re.split(r"\s{2,}", line.strip()) for line in lines if line.strip()]
+    if len(parsed) < 2:
+        return None
+
+    # Check if most lines have a consistent column count (>= 2 cols)
+    col_counts = [len(row) for row in parsed]
+    most_common_count = max(set(col_counts), key=col_counts.count)
+
+    if most_common_count < 2:
+        return None
+
+    # At least half the lines must match the dominant column count
+    matching = sum(1 for c in col_counts if c == most_common_count)
+    if matching < len(parsed) / 2:
+        return None
+
+    # Reconstruct as TSV
+    return "\n".join(["\t".join(row) for row in parsed])
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -202,6 +273,10 @@ def extract_ocr(
         )
 
     elapsed_ms = (time.perf_counter() - t_start) * 1000
+
+    # --- Best-effort table reconstruction for OCR text ---
+    # Group consecutive "value" blocks and check if they form a table
+    items = _merge_tabular_blocks(items)
 
     logger.info(
         "OCR extraction complete: %d blocks, engine=%s, mean_conf=%.2f, %.1f ms",
@@ -426,16 +501,21 @@ def run_tesseract(
         if block_confidence < BLOCK_MIN_CONFIDENCE:
             continue
 
-        bbox = (blocks[block_num]["left"], blocks[block_num]["top"], blocks[block_num]["right"], blocks[block_num]["bottom"])
+        bbox = (
+            float(block_data["left"]),
+            float(block_data["top"]),
+            float(block_data["right"]),
+            float(block_data["bottom"]),
+        )
         if ":" in block_text:
             parts = block_text.split(":", 1)
-            label_text = parts[0].strip() + ":"
+            label_part = parts[0].strip()
             value_text = parts[1].strip()
             
-            if label_text:
+            if label_part:
                 items.append(ContentItem(
                     type="label",
-                    text=label_text,
+                    text=label_part + ":",
                     page=0,
                     bbox=bbox,
                     confidence=round(block_confidence, 4),
@@ -451,7 +531,7 @@ def run_tesseract(
                     source=SOURCE_TESSERACT,
                 ))
         else:
-            ctype = "label" if len(block_text) < 30 and block_text.isupper() else "value"
+            ctype = "label" if _is_label_candidate(block_text) else "value"
             items.append(
                 ContentItem(
                     type=ctype,
@@ -532,13 +612,13 @@ def run_easyocr(
         
         if ":" in text:
             parts = text.split(":", 1)
-            label_text = parts[0].strip() + ":"
+            label_part = parts[0].strip()
             value_text = parts[1].strip()
             
-            if label_text:
+            if label_part:
                 items.append(ContentItem(
                     type="label",
-                    text=label_text,
+                    text=label_part + ":",
                     page=0,
                     bbox=rect_bbox,
                     confidence=round(float(confidence), 4),
@@ -554,7 +634,7 @@ def run_easyocr(
                     source=SOURCE_EASYOCR,
                 ))
         else:
-            ctype = "label" if len(text) < 30 and text.isupper() else "value"
+            ctype = "label" if _is_label_candidate(text) else "value"
             items.append(
                 ContentItem(
                     type=ctype,
@@ -637,3 +717,62 @@ def _ndarray_to_pil(image: np.ndarray) -> Image.Image:
     # BGR → RGB for PIL
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     return Image.fromarray(rgb)
+
+
+def _merge_tabular_blocks(items: list[ContentItem]) -> list[ContentItem]:
+    """
+    Best-effort table reconstruction for OCR text.
+
+    Scans consecutive "value"-typed blocks. If 3+ consecutive value blocks
+    look tabular (detected by _try_reconstruct_table), they are merged
+    into a single "table"-typed ContentItem.
+
+    Non-tabular blocks and label/table blocks pass through unchanged.
+
+    Parameters
+    ----------
+    items : list[ContentItem]
+        Original OCR-extracted items.
+
+    Returns
+    -------
+    list[ContentItem]
+        Items with tabular runs merged into table blocks.
+    """
+    if len(items) < 3:
+        return items
+
+    result: list[ContentItem] = []
+    run: list[ContentItem] = []  # consecutive "value" blocks
+
+    def _flush_run() -> None:
+        """Flush accumulated value-block run, merging if tabular."""
+        if len(run) >= 3:
+            lines = [item.text for item in run]
+            table_text = _try_reconstruct_table(lines)
+            if table_text is not None:
+                # Merge into a single table block
+                avg_conf = sum(it.confidence for it in run) / len(run)
+                result.append(ContentItem(
+                    type="table",
+                    text=table_text,
+                    page=run[0].page,
+                    bbox=run[0].bbox,
+                    confidence=round(avg_conf, 4),
+                    source=run[0].source,
+                ))
+                run.clear()
+                return
+        # Not tabular → emit individually
+        result.extend(run)
+        run.clear()
+
+    for item in items:
+        if item.type == "value":
+            run.append(item)
+        else:
+            _flush_run()
+            result.append(item)
+
+    _flush_run()
+    return result

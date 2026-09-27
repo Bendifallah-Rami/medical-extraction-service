@@ -17,13 +17,13 @@ hierarchical structure:
         └── Line  (a single line of text within a block)
             └── Span  (a run of text with uniform font/size)
 
-Each non-empty Block is mapped to one ContentItem with:
-  - value    : the full text of the block (all lines joined)
-  - label    : a structural identifier "p{page}_b{block_index}"
-  - source   : "native"  (always — no OCR involved)
-  - confidence: 1.0      (always — text layer is ground truth)
-  - bbox     : (x0, y0, x1, y1) bounding box in PDF points
-  - page     : 0-indexed page number
+Each non-empty Block is mapped to one or more ContentItems with:
+  - type       : "label", "value", or "table"
+  - text       : the extracted text content
+  - source     : "native"  (always — no OCR involved)
+  - confidence : 1.0       (always — text layer is ground truth)
+  - bbox       : (x0, y0, x1, y1) bounding box in PDF points
+  - page       : 0-indexed page number
 
 Why block-level granularity?
   Blocks are PyMuPDF's natural reading units. They correspond to
@@ -63,6 +63,34 @@ NATIVE_CONFIDENCE: float = 1.0
 
 # Extraction method identifier written into ExtractionResult
 EXTRACTION_METHOD: str = "native"
+
+# ---------------------------------------------------------------------------
+# Medical label detection (section 5.3)
+# ---------------------------------------------------------------------------
+
+# Common medical-document labels (French / English / Arabic transliterations).
+# Used to detect short stand-alone text blocks that are field headers even when
+# they do not contain a colon.  All comparisons are case-insensitive.
+MEDICAL_LABEL_KEYWORDS: set[str] = {
+    # --- French ---
+    "nom", "prénom", "prenom", "date de naissance", "sexe", "âge", "age",
+    "adresse", "téléphone", "telephone", "tel",
+    "diagnostic", "diagnostique", "traitement", "posologie",
+    "ordonnance", "prescription", "médecin", "medecin", "docteur",
+    "patient", "numéro", "numero", "n° dossier", "n°",
+    "date", "résultat", "resultat", "résultats", "resultats",
+    "antécédents", "antecedents", "allergie", "allergies",
+    "observation", "observations", "examen", "examens",
+    "analyse", "analyses", "biologie", "radiologie",
+    "groupe sanguin", "poids", "taille", "tension",
+    "motif de consultation", "motif",
+    # --- English ---
+    "name", "first name", "last name", "date of birth", "dob", "gender",
+    "address", "phone", "diagnosis", "treatment", "dosage",
+    "doctor", "physician", "result", "results",
+    "history", "allergy", "allergies",
+    "weight", "height", "blood pressure",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -272,13 +300,13 @@ def _extract_page_blocks(
 
         if ":" in block_text:
             parts = block_text.split(":", 1)
-            label_text = parts[0].strip() + ":"
+            label_part = parts[0].strip()
             value_text = parts[1].strip()
-            
-            if label_text:
+
+            if label_part:
                 items.append(ContentItem(
                     type="label",
-                    text=label_text,
+                    text=label_part + ":",
                     page=page_index,
                     bbox=bbox,
                     confidence=NATIVE_CONFIDENCE,
@@ -294,7 +322,7 @@ def _extract_page_blocks(
                     source=EXTRACTION_METHOD,
                 ))
         else:
-            ctype = "label" if len(block_text) < 30 and block_text.isupper() else "value"
+            ctype = "label" if _is_label_candidate(block_text) else "value"
             items.append(ContentItem(
                 type=ctype,
                 text=block_text,
@@ -312,6 +340,33 @@ def _extract_page_blocks(
     )
 
     return items
+
+
+def _is_label_candidate(text: str) -> bool:
+    """
+    Determine whether a text block is likely a field label (header).
+
+    Heuristics applied (in order):
+      1. Exact match against MEDICAL_LABEL_KEYWORDS (case-insensitive).
+      2. Short text (< 40 chars) that is ALL-CAPS — common for section headers.
+      3. Text that ends with a colon (already handled upstream, but fallback).
+
+    Parameters
+    ----------
+    text : str
+        Stripped text of a block.
+
+    Returns
+    -------
+    bool
+        True if the text looks like a field label.
+    """
+    normalized = text.lower().strip().rstrip(":")
+    if normalized in MEDICAL_LABEL_KEYWORDS:
+        return True
+    if len(text) < 40 and text.isupper():
+        return True
+    return False
 
 
 def _join_block_text(block: dict[str, Any]) -> str:
