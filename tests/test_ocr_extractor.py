@@ -126,13 +126,13 @@ class TestRunTesseract:
                 pytest.skip("Tesseract not installed")
             raise
 
-    def test_type_is_text_block(self):
-        """All items must have type='text_block'."""
+    def test_type_is_valid(self):
+        """All items must have type='label' or 'value' or 'table'."""
         img = _make_clean_text_image("Type check")
         try:
             items = run_tesseract(img)
             for item in items:
-                assert item.type == "text_block"
+                assert item.type in ("label", "value", "table")
         except RuntimeError as e:
             if "Tesseract binary not found" in str(e):
                 pytest.skip("Tesseract not installed")
@@ -144,7 +144,7 @@ class TestRunTesseract:
         try:
             items = run_tesseract(img)
             for item in items:
-                assert item.value.strip() != ""
+                assert item.text.strip() != ""
         except RuntimeError as e:
             if "Tesseract binary not found" in str(e):
                 pytest.skip("Tesseract not installed")
@@ -164,8 +164,9 @@ class TestExtractOcrOrchestration:
         return [
             ContentItem(
                 type="text_block",
-                label="b0",
-                value="Texte medical extrait",
+                text="Texte medical extrait",
+                page=0,
+                bbox=None,
                 confidence=confidence,
                 source=SOURCE_TESSERACT,
             )

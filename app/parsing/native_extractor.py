@@ -44,6 +44,7 @@ import time
 from typing import Any
 
 import pymupdf  # PyMuPDF
+import pdfplumber
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
 
@@ -131,14 +132,17 @@ def extract_native(
     # --- Extract all text blocks across all pages ---
     all_items: list[ContentItem] = []
 
-    for page_index in range(pages_count):
-        page = pdf[page_index]
-        page_items = _extract_page_blocks(
-            page=page,
-            page_index=page_index,
-            request_id=request_id,
-        )
-        all_items.extend(page_items)
+    with pdfplumber.open(io.BytesIO(file_bytes)) as plumb_pdf:
+        for page_index in range(pages_count):
+            page = pdf[page_index]
+            plumb_page = plumb_pdf.pages[page_index]
+            page_items = _extract_page_blocks(
+                page=page,
+                plumb_page=plumb_page,
+                page_index=page_index,
+                request_id=request_id,
+            )
+            all_items.extend(page_items)
 
     pdf.close()
 
@@ -216,76 +220,92 @@ def _open_pdf(file_bytes: bytes, *, request_id: str = "-") -> pymupdf.Document:
 
 def _extract_page_blocks(
     page: pymupdf.Page,
+    plumb_page: pdfplumber.page.Page,
     page_index: int,
     *,
     request_id: str = "-",
 ) -> list[ContentItem]:
-    """
-    Extract all text blocks from a single PDF page.
-
-    Parameters
-    ----------
-    page : pymupdf.Page
-        The PyMuPDF page object to extract from.
-    page_index : int
-        Zero-indexed page number — included in each ContentItem label.
-    request_id : str
-        Tracing ID for logs.
-
-    Returns
-    -------
-    list[ContentItem]
-        All non-empty text blocks from this page, in reading order.
-
-    Notes
-    -----
-    PyMuPDF's ``get_text("dict")`` returns blocks of two types:
-      - type 0 : text block  ← we keep these
-      - type 1 : image block ← we skip these silently
-
-    Each block's bounding box is stored as a JSON-serialisable string
-    in the ``label`` field so Rami can surface it in the API response
-    without adding extra Pydantic fields.
-    """
-    # get_text("dict") returns a dict with key "blocks"
-    # Each block has: "type", "bbox", "lines"
-    page_dict: dict[str, Any] = page.get_text("dict")  # type: ignore[assignment]
-    blocks: list[dict[str, Any]] = page_dict.get("blocks", [])
-
     items: list[ContentItem] = []
 
-    for block_index, block in enumerate(blocks):
-
-        # Skip image blocks (type 1) — only process text blocks (type 0)
-        if block.get("type") != PYMUPDF_TEXT_BLOCK_TYPE:
-            continue
-
-        # Join all lines → all spans → full block text
-        block_text = _join_block_text(block)
-
-        # Skip empty or whitespace-only blocks (artefacts from PyMuPDF)
-        if not block_text.strip():
-            continue
-
-        # Bounding box: (x0, y0, x1, y1) in PDF points (1 pt = 1/72 inch)
-        bbox = block.get("bbox", (0.0, 0.0, 0.0, 0.0))
-
-        # Build a structural label: "p0_b3" = page 0, block 3
-        # This gives Rami a stable key for spatial referencing
-        label = f"p{page_index}_b{block_index}"
-
+    # 1. Extract tables with pdfplumber
+    tables = plumb_page.find_tables()
+    table_bboxes = []
+    for table in tables:
+        bbox = table.bbox # (x0, y0, x1, y1)
+        table_bboxes.append(bbox)
+        data = table.extract()
+        text = "\n".join(["\t".join([str(cell) if cell else "" for cell in row]) for row in data])
         items.append(
             ContentItem(
-                type="text_block",
-                label=label,
-                value=block_text.strip(),
+                type="table",
+                text=text.strip(),
+                page=page_index,
+                bbox=bbox,
                 confidence=NATIVE_CONFIDENCE,
                 source=EXTRACTION_METHOD,
             )
         )
 
+    # 2. Extract text blocks with PyMuPDF
+    page_dict: dict[str, Any] = page.get_text("dict")  # type: ignore[assignment]
+    blocks: list[dict[str, Any]] = page_dict.get("blocks", [])
+
+    for block_index, block in enumerate(blocks):
+        if block.get("type") != PYMUPDF_TEXT_BLOCK_TYPE:
+            continue
+
+        bbox = block.get("bbox", (0.0, 0.0, 0.0, 0.0))
+        
+        # Skip blocks that overlap with tables
+        overlap = False
+        for t_bbox in table_bboxes:
+            if (bbox[0] < t_bbox[2] and bbox[2] > t_bbox[0] and
+                bbox[1] < t_bbox[3] and bbox[3] > t_bbox[1]):
+                overlap = True
+                break
+        if overlap:
+            continue
+
+        block_text = _join_block_text(block).strip()
+        if not block_text:
+            continue
+
+        if ":" in block_text:
+            parts = block_text.split(":", 1)
+            label_text = parts[0].strip() + ":"
+            value_text = parts[1].strip()
+            
+            if label_text:
+                items.append(ContentItem(
+                    type="label",
+                    text=label_text,
+                    page=page_index,
+                    bbox=bbox,
+                    confidence=NATIVE_CONFIDENCE,
+                    source=EXTRACTION_METHOD,
+                ))
+            if value_text:
+                items.append(ContentItem(
+                    type="value",
+                    text=value_text,
+                    page=page_index,
+                    bbox=bbox,
+                    confidence=NATIVE_CONFIDENCE,
+                    source=EXTRACTION_METHOD,
+                ))
+        else:
+            ctype = "label" if len(block_text) < 30 and block_text.isupper() else "value"
+            items.append(ContentItem(
+                type=ctype,
+                text=block_text,
+                page=page_index,
+                bbox=bbox,
+                confidence=NATIVE_CONFIDENCE,
+                source=EXTRACTION_METHOD,
+            ))
+            
     logger.debug(
-        "Page %d: %d text blocks extracted",
+        "Page %d: %d text/table blocks extracted",
         page_index,
         len(items),
         extra={"request_id": request_id},

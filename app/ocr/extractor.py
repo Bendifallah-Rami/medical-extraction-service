@@ -426,15 +426,42 @@ def run_tesseract(
         if block_confidence < BLOCK_MIN_CONFIDENCE:
             continue
 
-        items.append(
-            ContentItem(
-                type="text_block",
-                label=f"b{block_index}",
-                value=block_text,
-                confidence=round(block_confidence, 4),
-                source=SOURCE_TESSERACT,
+        bbox = (blocks[block_num]["left"], blocks[block_num]["top"], blocks[block_num]["right"], blocks[block_num]["bottom"])
+        if ":" in block_text:
+            parts = block_text.split(":", 1)
+            label_text = parts[0].strip() + ":"
+            value_text = parts[1].strip()
+            
+            if label_text:
+                items.append(ContentItem(
+                    type="label",
+                    text=label_text,
+                    page=0,
+                    bbox=bbox,
+                    confidence=round(block_confidence, 4),
+                    source=SOURCE_TESSERACT,
+                ))
+            if value_text:
+                items.append(ContentItem(
+                    type="value",
+                    text=value_text,
+                    page=0,
+                    bbox=bbox,
+                    confidence=round(block_confidence, 4),
+                    source=SOURCE_TESSERACT,
+                ))
+        else:
+            ctype = "label" if len(block_text) < 30 and block_text.isupper() else "value"
+            items.append(
+                ContentItem(
+                    type=ctype,
+                    text=block_text,
+                    page=0,
+                    bbox=bbox,
+                    confidence=round(block_confidence, 4),
+                    source=SOURCE_TESSERACT,
+                )
             )
-        )
 
     logger.debug(
         "Tesseract: %d blocks extracted",
@@ -499,15 +526,45 @@ def run_easyocr(
         if not text or confidence < BLOCK_MIN_CONFIDENCE:
             continue
 
-        items.append(
-            ContentItem(
-                type="text_block",
-                label=f"b{block_index}",
-                value=text,
-                confidence=round(float(confidence), 4),
-                source=SOURCE_EASYOCR,
+        xs = [p[0] for p in bbox]
+        ys = [p[1] for p in bbox]
+        rect_bbox = (float(min(xs)), float(min(ys)), float(max(xs)), float(max(ys)))
+        
+        if ":" in text:
+            parts = text.split(":", 1)
+            label_text = parts[0].strip() + ":"
+            value_text = parts[1].strip()
+            
+            if label_text:
+                items.append(ContentItem(
+                    type="label",
+                    text=label_text,
+                    page=0,
+                    bbox=rect_bbox,
+                    confidence=round(float(confidence), 4),
+                    source=SOURCE_EASYOCR,
+                ))
+            if value_text:
+                items.append(ContentItem(
+                    type="value",
+                    text=value_text,
+                    page=0,
+                    bbox=rect_bbox,
+                    confidence=round(float(confidence), 4),
+                    source=SOURCE_EASYOCR,
+                ))
+        else:
+            ctype = "label" if len(text) < 30 and text.isupper() else "value"
+            items.append(
+                ContentItem(
+                    type=ctype,
+                    text=text,
+                    page=0,
+                    bbox=rect_bbox,
+                    confidence=round(float(confidence), 4),
+                    source=SOURCE_EASYOCR,
+                )
             )
-        )
 
     logger.debug(
         "EasyOCR: %d blocks extracted",

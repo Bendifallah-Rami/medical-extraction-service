@@ -64,11 +64,12 @@ def _make_fake_png_bytes() -> bytes:
     return sig + ihdr + idat + iend
 
 
-def _make_content_item(label: str = "b0", confidence: float = 0.9) -> ContentItem:
+def _make_content_item(page: int = 0, confidence: float = 0.9) -> ContentItem:
     return ContentItem(
         type="text_block",
-        label=label,
-        value="Texte médical extrait",
+        text="Texte médical extrait",
+        page=page,
+        bbox=None,
         confidence=confidence,
         source="ocr",
     )
@@ -213,23 +214,17 @@ class TestScannedPdfRouting:
 
     def test_scanned_pdf_block_labels_have_page_prefix(self):
         """
-        Block labels from scanned PDFs are prefixed with 'pg{page}_'.
-        Example: "b0" from page 1 becomes "pg1_b0".
+        Block items from scanned PDFs have their page index correctly set.
         """
         pdf_bytes = _make_blank_pdf(pages=2)
-        # Return different labels per page to check prefixing
-        mock_result = _make_extraction_result(
-            items=[_make_content_item(label="b0")]
-        )
+        def _mock_extract_ocr(*args, **kwargs):
+            return _make_extraction_result(items=[_make_content_item(page=0)])
 
-        with patch("app.parsing.orchestrator.extract_ocr", return_value=mock_result):
+        with patch("app.parsing.orchestrator.extract_ocr", side_effect=_mock_extract_ocr):
             result = extract_document(pdf_bytes, "scanned.pdf")
 
-        labels = [item.label for item in result.content]
-        # All labels should start with pg{N}_
-        for label in labels:
-            assert label.startswith("pg")
-            assert "_b" in label
+        pages = [item.page for item in result.content]
+        assert pages == [0, 1]
 
     def test_all_blank_pages_raises_text_not_found(self):
         """
@@ -253,7 +248,7 @@ class TestScannedPdfRouting:
         """
         pdf_bytes = _make_blank_pdf(pages=3)
         good_result = _make_extraction_result(
-            items=[_make_content_item(label="b0", confidence=0.9)]
+            items=[_make_content_item(page=0, confidence=0.9)]
         )
         no_text_error = ValueError("[TEXT_NOT_FOUND] blank page")
 

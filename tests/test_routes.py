@@ -46,8 +46,7 @@ class TestExtractDocument:
             content=[
                 ContentItem(
                     type="label",
-                    label="Stub",
-                    value="Mocked",
+                    text="Mocked", page=0, bbox=(0,0,10,10),
                     confidence=1.0,
                     source="mock"
                 )
@@ -70,8 +69,8 @@ class TestExtractDocument:
         # Each content item must have the expected keys
         item = body["content"][0]
         assert "type" in item
-        assert "label" in item
-        assert "value" in item
+        assert "page" in item
+        assert "text" in item
         assert "confidence" in item
         assert "source" in item
 
