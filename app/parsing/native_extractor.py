@@ -220,7 +220,7 @@ def _open_pdf(file_bytes: bytes, *, request_id: str = "-") -> pymupdf.Document:
 
 def _extract_page_blocks(
     page: pymupdf.Page,
-    plumb_page: pdfplumber.page.Page,
+    plumb_page: Any,
     page_index: int,
     *,
     request_id: str = "-",
