@@ -114,28 +114,27 @@ class TestContentItemMetadata:
             assert item.confidence == NATIVE_CONFIDENCE
             assert item.confidence == 1.0
 
-    def test_type_is_text_block(self):
-        """Every ContentItem must have type='text_block'."""
+    def test_type_is_valid(self):
+        """Every ContentItem must have type label, value, or table."""
         pdf_bytes = _make_pdf(["Sample text for extraction"])
         result = extract_native(pdf_bytes, "test.pdf")
         for item in result.content:
-            assert item.type == "text_block"
+            assert item.type in ("label", "value", "table")
 
-    def test_label_contains_page_index(self):
-        """Label follows the 'p{page}_b{block}' pattern."""
+    def test_page_is_set(self):
+        """Page follows the actual page index."""
         pdf_bytes = _make_pdf(["First page content"])
         result = extract_native(pdf_bytes, "test.pdf")
-        # All blocks from page 0 should start with "p0"
         for item in result.content:
-            assert item.label.startswith("p0")
+            assert item.page == 0
 
-    def test_value_contains_extracted_text(self):
-        """The value field contains the actual text from the PDF."""
+    def test_text_contains_extracted_text(self):
+        """The text field contains the actual text from the PDF."""
         target_text = "Ordonnance medicale importante"
         pdf_bytes = _make_pdf([target_text])
         result = extract_native(pdf_bytes, "test.pdf")
         # At least one block should contain the target text
-        all_values = " ".join(item.value for item in result.content)
+        all_values = " ".join(item.text for item in result.content)
         assert "Ordonnance" in all_values or "medicale" in all_values
 
     def test_value_is_not_empty(self):
@@ -143,7 +142,7 @@ class TestContentItemMetadata:
         pdf_bytes = _make_pdf(["Non empty content here"])
         result = extract_native(pdf_bytes, "test.pdf")
         for item in result.content:
-            assert item.value.strip() != ""
+            assert item.text.strip() != ""
 
 
 # ---------------------------------------------------------------------------
@@ -165,18 +164,17 @@ class TestMultiPage:
         # Blocks from all 3 pages should be collected
         assert len(result.content) >= 3
 
-    def test_page_labels_reflect_correct_page_index(self):
+    def test_page_reflects_correct_page_index(self):
         """
-        Blocks from page 0 have label starting with 'p0',
-        blocks from page 1 start with 'p1', etc.
+        Blocks from page 0 have page=0,
+        blocks from page 1 have page=1, etc.
         """
         pdf_bytes = _make_pdf(["Page zero", "Page one"])
         result = extract_native(pdf_bytes, "multipage.pdf")
-        labels = [item.label for item in result.content]
-        page_prefixes = {label.split("_")[0] for label in labels}
-        # We expect both p0 and p1 to appear
-        assert "p0" in page_prefixes
-        assert "p1" in page_prefixes
+        pages = {item.page for item in result.content}
+        # We expect both 0 and 1 to appear
+        assert 0 in pages
+        assert 1 in pages
 
 
 # ---------------------------------------------------------------------------

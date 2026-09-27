@@ -53,9 +53,10 @@ async def extract(text: str, request_id: str | None = None):
         extraction_method="native",
         content=[
             ContentItem(
-                type="label",
-                label="Text",
-                value=text,
+                type="value",
+                text=text,
+                page=0,
+                bbox=None,
                 confidence=1.0,
                 source="native",
             )

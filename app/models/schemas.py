@@ -30,16 +30,19 @@ class ErrorCode(StrEnum):
 # ---------------------------------------------------------------------------
 
 class ContentItem(BaseModel):
-    """A single extracted label/value unit."""
+    """A single extracted structural unit."""
 
-    type: str = Field(default="label", description="Content type, e.g. 'label'")
-    label: str = Field(..., description="Field label, e.g. 'Name', 'Date'")
-    value: str = Field(..., description="Extracted value")
+    type: str = Field(..., description="Content type, e.g. 'label', 'value', 'table'")
+    text: str = Field(..., description="Extracted text")
+    page: int = Field(..., ge=0, description="Page index (0-based)")
+    bbox: tuple[float, float, float, float] | None = Field(
+        None, description="(x0, y0, x1, y1) bounding box in points"
+    )
     confidence: float = Field(
         ..., ge=0.0, le=1.0, description="Confidence score (0-1)"
     )
     source: str = Field(
-        ..., description="Extraction method used, e.g. 'native', 'ocr', 'stub'"
+        ..., description="Extraction method used, e.g. 'native', 'ocr'"
     )
 
 

@@ -17,13 +17,13 @@ hierarchical structure:
         └── Line  (a single line of text within a block)
             └── Span  (a run of text with uniform font/size)
 
-Each non-empty Block is mapped to one ContentItem with:
-  - value    : the full text of the block (all lines joined)
-  - label    : a structural identifier "p{page}_b{block_index}"
-  - source   : "native"  (always — no OCR involved)
-  - confidence: 1.0      (always — text layer is ground truth)
-  - bbox     : (x0, y0, x1, y1) bounding box in PDF points
-  - page     : 0-indexed page number
+Each non-empty Block is mapped to one or more ContentItems with:
+  - type       : "label", "value", or "table"
+  - text       : the extracted text content
+  - source     : "native"  (always — no OCR involved)
+  - confidence : 1.0       (always — text layer is ground truth)
+  - bbox       : (x0, y0, x1, y1) bounding box in PDF points
+  - page       : 0-indexed page number
 
 Why block-level granularity?
   Blocks are PyMuPDF's natural reading units. They correspond to
@@ -44,6 +44,7 @@ import time
 from typing import Any
 
 import pymupdf  # PyMuPDF
+import pdfplumber
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
 
@@ -62,6 +63,34 @@ NATIVE_CONFIDENCE: float = 1.0
 
 # Extraction method identifier written into ExtractionResult
 EXTRACTION_METHOD: str = "native"
+
+# ---------------------------------------------------------------------------
+# Medical label detection (section 5.3)
+# ---------------------------------------------------------------------------
+
+# Common medical-document labels (French / English / Arabic transliterations).
+# Used to detect short stand-alone text blocks that are field headers even when
+# they do not contain a colon.  All comparisons are case-insensitive.
+MEDICAL_LABEL_KEYWORDS: set[str] = {
+    # --- French ---
+    "nom", "prénom", "prenom", "date de naissance", "sexe", "âge", "age",
+    "adresse", "téléphone", "telephone", "tel",
+    "diagnostic", "diagnostique", "traitement", "posologie",
+    "ordonnance", "prescription", "médecin", "medecin", "docteur",
+    "patient", "numéro", "numero", "n° dossier", "n°",
+    "date", "résultat", "resultat", "résultats", "resultats",
+    "antécédents", "antecedents", "allergie", "allergies",
+    "observation", "observations", "examen", "examens",
+    "analyse", "analyses", "biologie", "radiologie",
+    "groupe sanguin", "poids", "taille", "tension",
+    "motif de consultation", "motif",
+    # --- English ---
+    "name", "first name", "last name", "date of birth", "dob", "gender",
+    "address", "phone", "diagnosis", "treatment", "dosage",
+    "doctor", "physician", "result", "results",
+    "history", "allergy", "allergies",
+    "weight", "height", "blood pressure",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -131,14 +160,17 @@ def extract_native(
     # --- Extract all text blocks across all pages ---
     all_items: list[ContentItem] = []
 
-    for page_index in range(pages_count):
-        page = pdf[page_index]
-        page_items = _extract_page_blocks(
-            page=page,
-            page_index=page_index,
-            request_id=request_id,
-        )
-        all_items.extend(page_items)
+    with pdfplumber.open(io.BytesIO(file_bytes)) as plumb_pdf:
+        for page_index in range(pages_count):
+            page = pdf[page_index]
+            plumb_page = plumb_pdf.pages[page_index]
+            page_items = _extract_page_blocks(
+                page=page,
+                plumb_page=plumb_page,
+                page_index=page_index,
+                request_id=request_id,
+            )
+            all_items.extend(page_items)
 
     pdf.close()
 
@@ -216,82 +248,125 @@ def _open_pdf(file_bytes: bytes, *, request_id: str = "-") -> pymupdf.Document:
 
 def _extract_page_blocks(
     page: pymupdf.Page,
+    plumb_page: Any,
     page_index: int,
     *,
     request_id: str = "-",
 ) -> list[ContentItem]:
-    """
-    Extract all text blocks from a single PDF page.
-
-    Parameters
-    ----------
-    page : pymupdf.Page
-        The PyMuPDF page object to extract from.
-    page_index : int
-        Zero-indexed page number — included in each ContentItem label.
-    request_id : str
-        Tracing ID for logs.
-
-    Returns
-    -------
-    list[ContentItem]
-        All non-empty text blocks from this page, in reading order.
-
-    Notes
-    -----
-    PyMuPDF's ``get_text("dict")`` returns blocks of two types:
-      - type 0 : text block  ← we keep these
-      - type 1 : image block ← we skip these silently
-
-    Each block's bounding box is stored as a JSON-serialisable string
-    in the ``label`` field so Rami can surface it in the API response
-    without adding extra Pydantic fields.
-    """
-    # get_text("dict") returns a dict with key "blocks"
-    # Each block has: "type", "bbox", "lines"
-    page_dict: dict[str, Any] = page.get_text("dict")  # type: ignore[assignment]
-    blocks: list[dict[str, Any]] = page_dict.get("blocks", [])
-
     items: list[ContentItem] = []
 
-    for block_index, block in enumerate(blocks):
-
-        # Skip image blocks (type 1) — only process text blocks (type 0)
-        if block.get("type") != PYMUPDF_TEXT_BLOCK_TYPE:
-            continue
-
-        # Join all lines → all spans → full block text
-        block_text = _join_block_text(block)
-
-        # Skip empty or whitespace-only blocks (artefacts from PyMuPDF)
-        if not block_text.strip():
-            continue
-
-        # Bounding box: (x0, y0, x1, y1) in PDF points (1 pt = 1/72 inch)
-        bbox = block.get("bbox", (0.0, 0.0, 0.0, 0.0))
-
-        # Build a structural label: "p0_b3" = page 0, block 3
-        # This gives Rami a stable key for spatial referencing
-        label = f"p{page_index}_b{block_index}"
-
+    # 1. Extract tables with pdfplumber
+    tables = plumb_page.find_tables()
+    table_bboxes = []
+    for table in tables:
+        bbox = table.bbox # (x0, y0, x1, y1)
+        table_bboxes.append(bbox)
+        data = table.extract()
+        text = "\n".join(["\t".join([str(cell) if cell else "" for cell in row]) for row in data])
         items.append(
             ContentItem(
-                type="text_block",
-                label=label,
-                value=block_text.strip(),
+                type="table",
+                text=text.strip(),
+                page=page_index,
+                bbox=bbox,
                 confidence=NATIVE_CONFIDENCE,
                 source=EXTRACTION_METHOD,
             )
         )
 
+    # 2. Extract text blocks with PyMuPDF
+    page_dict: dict[str, Any] = page.get_text("dict")  # type: ignore[assignment]
+    blocks: list[dict[str, Any]] = page_dict.get("blocks", [])
+
+    for block_index, block in enumerate(blocks):
+        if block.get("type") != PYMUPDF_TEXT_BLOCK_TYPE:
+            continue
+
+        bbox = block.get("bbox", (0.0, 0.0, 0.0, 0.0))
+        
+        # Skip blocks that overlap with tables
+        overlap = False
+        for t_bbox in table_bboxes:
+            if (bbox[0] < t_bbox[2] and bbox[2] > t_bbox[0] and
+                bbox[1] < t_bbox[3] and bbox[3] > t_bbox[1]):
+                overlap = True
+                break
+        if overlap:
+            continue
+
+        block_text = _join_block_text(block).strip()
+        if not block_text:
+            continue
+
+        if ":" in block_text:
+            parts = block_text.split(":", 1)
+            label_part = parts[0].strip()
+            value_text = parts[1].strip()
+
+            if label_part:
+                items.append(ContentItem(
+                    type="label",
+                    text=label_part + ":",
+                    page=page_index,
+                    bbox=bbox,
+                    confidence=NATIVE_CONFIDENCE,
+                    source=EXTRACTION_METHOD,
+                ))
+            if value_text:
+                items.append(ContentItem(
+                    type="value",
+                    text=value_text,
+                    page=page_index,
+                    bbox=bbox,
+                    confidence=NATIVE_CONFIDENCE,
+                    source=EXTRACTION_METHOD,
+                ))
+        else:
+            ctype = "label" if _is_label_candidate(block_text) else "value"
+            items.append(ContentItem(
+                type=ctype,
+                text=block_text,
+                page=page_index,
+                bbox=bbox,
+                confidence=NATIVE_CONFIDENCE,
+                source=EXTRACTION_METHOD,
+            ))
+            
     logger.debug(
-        "Page %d: %d text blocks extracted",
+        "Page %d: %d text/table blocks extracted",
         page_index,
         len(items),
         extra={"request_id": request_id},
     )
 
     return items
+
+
+def _is_label_candidate(text: str) -> bool:
+    """
+    Determine whether a text block is likely a field label (header).
+
+    Heuristics applied (in order):
+      1. Exact match against MEDICAL_LABEL_KEYWORDS (case-insensitive).
+      2. Short text (< 40 chars) that is ALL-CAPS — common for section headers.
+      3. Text that ends with a colon (already handled upstream, but fallback).
+
+    Parameters
+    ----------
+    text : str
+        Stripped text of a block.
+
+    Returns
+    -------
+    bool
+        True if the text looks like a field label.
+    """
+    normalized = text.lower().strip().rstrip(":")
+    if normalized in MEDICAL_LABEL_KEYWORDS:
+        return True
+    if len(text) < 40 and text.isupper():
+        return True
+    return False
 
 
 def _join_block_text(block: dict[str, Any]) -> str:

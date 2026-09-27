@@ -357,10 +357,9 @@ def _extract_scanned_pdf_path(
             filename=filename,
             request_id=request_id,
         )
-        # Prefix each block label with the page number for traceability
-        # "b0" → "pg2_b0" so Rami knows which page each block came from
+        # Set the correct page number for traceability
         for item in page_items:
-            item.label = f"pg{page_index}_{item.label}"
+            item.page = page_index
 
         all_items.extend(page_items)
 
