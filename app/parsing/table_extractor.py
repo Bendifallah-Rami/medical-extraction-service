@@ -141,7 +141,7 @@ def try_reconstruct_table(lines: list[str]) -> str | None:
     if len(lines) < 2:
         return None
 
-    parsed = [re.split(r"\s{2,}", line.strip()) for line in lines if line.strip()]
+    parsed = [re.split(r"\t+|\s{2,}", line.strip()) for line in lines if line.strip()]
     if len(parsed) < 2:
         return None
 
