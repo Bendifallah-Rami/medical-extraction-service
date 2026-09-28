@@ -47,6 +47,11 @@ import pymupdf  # PyMuPDF
 import pdfplumber
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
+from app.parsing.label_value_extractor import classify_block
+from app.parsing.table_extractor import (
+    extract_tables_native,
+    bbox_overlaps_any,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,33 +69,11 @@ NATIVE_CONFIDENCE: float = 1.0
 # Extraction method identifier written into ExtractionResult
 EXTRACTION_METHOD: str = "native"
 
-# ---------------------------------------------------------------------------
-# Medical label detection (section 5.3)
-# ---------------------------------------------------------------------------
-
-# Common medical-document labels (French / English / Arabic transliterations).
-# Used to detect short stand-alone text blocks that are field headers even when
-# they do not contain a colon.  All comparisons are case-insensitive.
-MEDICAL_LABEL_KEYWORDS: set[str] = {
-    # --- French ---
-    "nom", "prénom", "prenom", "date de naissance", "sexe", "âge", "age",
-    "adresse", "téléphone", "telephone", "tel",
-    "diagnostic", "diagnostique", "traitement", "posologie",
-    "ordonnance", "prescription", "médecin", "medecin", "docteur",
-    "patient", "numéro", "numero", "n° dossier", "n°",
-    "date", "résultat", "resultat", "résultats", "resultats",
-    "antécédents", "antecedents", "allergie", "allergies",
-    "observation", "observations", "examen", "examens",
-    "analyse", "analyses", "biologie", "radiologie",
-    "groupe sanguin", "poids", "taille", "tension",
-    "motif de consultation", "motif",
-    # --- English ---
-    "name", "first name", "last name", "date of birth", "dob", "gender",
-    "address", "phone", "diagnosis", "treatment", "dosage",
-    "doctor", "physician", "result", "results",
-    "history", "allergy", "allergies",
-    "weight", "height", "blood pressure",
-}
+# Re-export for backwards compatibility (tests import these from here)
+from app.parsing.label_value_extractor import (  # noqa: F401
+    MEDICAL_LABEL_KEYWORDS,
+    is_label_candidate as _is_label_candidate,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -255,24 +238,14 @@ def _extract_page_blocks(
 ) -> list[ContentItem]:
     items: list[ContentItem] = []
 
-    # 1. Extract tables with pdfplumber
-    tables = plumb_page.find_tables()
-    table_bboxes = []
-    for table in tables:
-        bbox = table.bbox # (x0, y0, x1, y1)
-        table_bboxes.append(bbox)
-        data = table.extract()
-        text = "\n".join(["\t".join([str(cell) if cell else "" for cell in row]) for row in data])
-        items.append(
-            ContentItem(
-                type="table",
-                text=text.strip(),
-                page=page_index,
-                bbox=bbox,
-                confidence=NATIVE_CONFIDENCE,
-                source=EXTRACTION_METHOD,
-            )
-        )
+    # 1. Extract tables with pdfplumber (delegated to table_extractor)
+    table_items, table_bboxes = extract_tables_native(
+        plumb_page,
+        page_index=page_index,
+        confidence=NATIVE_CONFIDENCE,
+        source=EXTRACTION_METHOD,
+    )
+    items.extend(table_items)
 
     # 2. Extract text blocks with PyMuPDF
     page_dict: dict[str, Any] = page.get_text("dict")  # type: ignore[assignment]
@@ -283,55 +256,24 @@ def _extract_page_blocks(
             continue
 
         bbox = block.get("bbox", (0.0, 0.0, 0.0, 0.0))
-        
+
         # Skip blocks that overlap with tables
-        overlap = False
-        for t_bbox in table_bboxes:
-            if (bbox[0] < t_bbox[2] and bbox[2] > t_bbox[0] and
-                bbox[1] < t_bbox[3] and bbox[3] > t_bbox[1]):
-                overlap = True
-                break
-        if overlap:
+        if bbox_overlaps_any(bbox, table_bboxes):
             continue
 
         block_text = _join_block_text(block).strip()
         if not block_text:
             continue
 
-        if ":" in block_text:
-            parts = block_text.split(":", 1)
-            label_part = parts[0].strip()
-            value_text = parts[1].strip()
+        # Classify the text block into label/value (delegated)
+        items.extend(classify_block(
+            block_text,
+            bbox=bbox,
+            page=page_index,
+            confidence=NATIVE_CONFIDENCE,
+            source=EXTRACTION_METHOD,
+        ))
 
-            if label_part:
-                items.append(ContentItem(
-                    type="label",
-                    text=label_part + ":",
-                    page=page_index,
-                    bbox=bbox,
-                    confidence=NATIVE_CONFIDENCE,
-                    source=EXTRACTION_METHOD,
-                ))
-            if value_text:
-                items.append(ContentItem(
-                    type="value",
-                    text=value_text,
-                    page=page_index,
-                    bbox=bbox,
-                    confidence=NATIVE_CONFIDENCE,
-                    source=EXTRACTION_METHOD,
-                ))
-        else:
-            ctype = "label" if _is_label_candidate(block_text) else "value"
-            items.append(ContentItem(
-                type=ctype,
-                text=block_text,
-                page=page_index,
-                bbox=bbox,
-                confidence=NATIVE_CONFIDENCE,
-                source=EXTRACTION_METHOD,
-            ))
-            
     logger.debug(
         "Page %d: %d text/table blocks extracted",
         page_index,
@@ -342,31 +284,6 @@ def _extract_page_blocks(
     return items
 
 
-def _is_label_candidate(text: str) -> bool:
-    """
-    Determine whether a text block is likely a field label (header).
-
-    Heuristics applied (in order):
-      1. Exact match against MEDICAL_LABEL_KEYWORDS (case-insensitive).
-      2. Short text (< 40 chars) that is ALL-CAPS — common for section headers.
-      3. Text that ends with a colon (already handled upstream, but fallback).
-
-    Parameters
-    ----------
-    text : str
-        Stripped text of a block.
-
-    Returns
-    -------
-    bool
-        True if the text looks like a field label.
-    """
-    normalized = text.lower().strip().rstrip(":")
-    if normalized in MEDICAL_LABEL_KEYWORDS:
-        return True
-    if len(text) < 40 and text.isupper():
-        return True
-    return False
 
 
 def _join_block_text(block: dict[str, Any]) -> str:
