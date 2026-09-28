@@ -141,7 +141,6 @@ def try_reconstruct_table(lines: list[str]) -> str | None:
     if len(lines) < 2:
         return None
 
-    # Split each line by 2+ whitespace chars to detect columns
     parsed = [re.split(r"\s{2,}", line.strip()) for line in lines if line.strip()]
     if len(parsed) < 2:
         return None
@@ -153,13 +152,27 @@ def try_reconstruct_table(lines: list[str]) -> str | None:
     if most_common_count < 2:
         return None
 
-    # At least half the lines must match the dominant column count
-    matching = sum(1 for c in col_counts if c == most_common_count)
-    if matching < len(parsed) / 2:
+    # Reconstruct rows by folding multi-line (wrapped) cells
+    merged_rows = []
+    valid_row_count = 0
+
+    for row in parsed:
+        if len(row) == most_common_count:
+            merged_rows.append(row)
+            valid_row_count += 1
+        elif len(row) < most_common_count and merged_rows:
+            # Assume it's a wrapped line from the previous row.
+            # Append it to the last column of the previous row.
+            merged_rows[-1][-1] += " " + " ".join(row)
+        else:
+            merged_rows.append(row)
+
+    # At least half the original lines must match the dominant column count
+    if valid_row_count < len(parsed) / 2:
         return None
 
     # Reconstruct as TSV
-    return "\n".join("\t".join(row) for row in parsed)
+    return "\n".join("\t".join(row) for row in merged_rows)
 
 
 def merge_tabular_blocks(items: list[ContentItem]) -> list[ContentItem]:
