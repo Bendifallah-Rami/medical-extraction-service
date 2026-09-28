@@ -69,6 +69,14 @@ def map_to_ms2_format(
         extra={"request_id": request_id}
     )
 
+    # Construction des métadonnées pour la reconstruction MS3
+    # On sérialise les ContentItems (objets Pydantic)
+    metadata = {
+        "pages_count": extraction_result.pages_count,
+        "extraction_method": extraction_result.extraction_method,
+        "blocks": [item.model_dump() for item in extraction_result.content]
+    }
+
     # Construction du dictionnaire final
     return {
         "request_id": request_id,
@@ -76,4 +84,5 @@ def map_to_ms2_format(
         "source_language": source_language,
         "target_language": target_language,
         "content": ms2_content,
+        "_metadata": metadata,
     }
