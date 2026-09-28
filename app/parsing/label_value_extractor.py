@@ -48,6 +48,13 @@ MEDICAL_LABEL_KEYWORDS: set[str] = {
     "doctor", "physician", "result", "results",
     "history", "allergy", "allergies",
     "weight", "height", "blood pressure",
+    # --- Arabic ---
+    "الاسم", "اللقب", "تاريخ الميلاد", "العمر", "الجنس",
+    "العنوان", "الهاتف", "رقم الهاتف",
+    "التشخيص", "العلاج", "الوصفة", "الطبيب",
+    "المريض", "رقم الملف", "التاريخ", "النتيجة", "النتائج",
+    "السوابق", "حساسية", "الملاحظات", "الفحص",
+    "التحليل", "الوزن", "الطول", "الضغط",
 }
 
 
@@ -86,6 +93,28 @@ def is_label_candidate(text: str) -> bool:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+def _find_split(text: str) -> tuple[str, str, str] | None:
+    """Find a valid label-value split in the text. Returns (label, sep, value)."""
+    # 1. Unconditional/Safe separators
+    if ":" in text:
+        parts = text.split(":", 1)
+        return parts[0].strip(), ":", parts[1].strip()
+    if " = " in text:
+        parts = text.split(" = ", 1)
+        return parts[0].strip(), "=", parts[1].strip()
+        
+    # 2. Conditional separators (only split if left side is a known label)
+    # Order matters: check longer/spaced separators first
+    for sep in [" - ", " – ", " -> ", " → ", " > ", "-", "–", ">"]:
+        if sep in text:
+            parts = text.split(sep, 1)
+            candidate = parts[0].strip().lower()
+            if candidate in MEDICAL_LABEL_KEYWORDS:
+                return parts[0].strip(), sep.strip(), parts[1].strip()
+    
+    return None
 
 
 def classify_block(
@@ -130,15 +159,14 @@ def classify_block(
 
     items: list[ContentItem] = []
 
-    if ":" in text:
-        parts = text.split(":", 1)
-        label_part = parts[0].strip()
-        value_text = parts[1].strip()
+    split_result = _find_split(text)
+    if split_result:
+        label_part, sep, value_text = split_result
 
         if label_part:
             items.append(ContentItem(
                 type="label",
-                text=label_part + ":",
+                text=f"{label_part}{sep}",
                 page=page,
                 bbox=bbox,
                 confidence=confidence,
