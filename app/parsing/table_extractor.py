@@ -1,0 +1,221 @@
+"""
+Table extraction — app/parsing/table_extractor.py
+
+Single source of truth for table detection and extraction.  Used by
+both the native PDF extractor (pdfplumber path) and the OCR extractor
+(best-effort reconstruction path).
+
+Two strategies
+--------------
+1. **Native (pdfplumber)** — ``extract_tables_native()``
+   Uses pdfplumber's ``find_tables()`` on a page object.  Returns the
+   extracted table ContentItems *and* the bounding boxes of the tables
+   so the caller can skip overlapping text blocks.
+
+2. **OCR best-effort** — ``try_reconstruct_table()`` + ``merge_tabular_blocks()``
+   Scans raw OCR text lines for tabular patterns (consistent column
+   counts separated by 2+ whitespace characters).  If found, merges
+   consecutive value blocks into a single ``type="table"`` item.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from app.models.schemas import ContentItem
+
+
+# Type alias for bounding boxes: (x0, y0, x1, y1)
+BBox = tuple[float, float, float, float]
+
+
+# ---------------------------------------------------------------------------
+# Native PDF tables (pdfplumber)
+# ---------------------------------------------------------------------------
+
+
+def extract_tables_native(
+    plumb_page: Any,
+    *,
+    page_index: int,
+    confidence: float,
+    source: str,
+) -> tuple[list[ContentItem], list[BBox]]:
+    """
+    Extract tables from a pdfplumber page object.
+
+    Parameters
+    ----------
+    plumb_page : pdfplumber.Page
+        An open pdfplumber page.
+    page_index : int
+        0-indexed page number.
+    confidence : float
+        Confidence score to assign (1.0 for native PDFs).
+    source : str
+        Extraction method identifier ("native").
+
+    Returns
+    -------
+    tuple[list[ContentItem], list[BBox]]
+        - A list of ContentItems with ``type="table"`` (one per table found).
+        - A list of bounding boxes for the detected tables, so the caller
+          can exclude text blocks that overlap with table regions.
+    """
+    tables = plumb_page.find_tables()
+    items: list[ContentItem] = []
+    table_bboxes: list[BBox] = []
+
+    for table in tables:
+        bbox: BBox = table.bbox  # (x0, y0, x1, y1)
+        table_bboxes.append(bbox)
+
+        data = table.extract()
+        text = "\n".join(
+            "\t".join(str(cell) if cell else "" for cell in row)
+            for row in data
+        )
+
+        items.append(ContentItem(
+            type="table",
+            text=text.strip(),
+            page=page_index,
+            bbox=bbox,
+            confidence=confidence,
+            source=source,
+        ))
+
+    return items, table_bboxes
+
+
+def bbox_overlaps_any(
+    bbox: tuple[float, ...],
+    table_bboxes: list[BBox],
+) -> bool:
+    """
+    Check whether a bounding box overlaps with any table bounding box.
+
+    Parameters
+    ----------
+    bbox : tuple
+        (x0, y0, x1, y1) of the candidate block.
+    table_bboxes : list[BBox]
+        List of table bounding boxes to check against.
+
+    Returns
+    -------
+    bool
+        True if the block overlaps with at least one table region.
+    """
+    for t_bbox in table_bboxes:
+        if (bbox[0] < t_bbox[2] and bbox[2] > t_bbox[0] and
+                bbox[1] < t_bbox[3] and bbox[3] > t_bbox[1]):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# OCR best-effort table reconstruction
+# ---------------------------------------------------------------------------
+
+
+def try_reconstruct_table(lines: list[str]) -> str | None:
+    """
+    Best-effort table reconstruction from OCR text lines.
+
+    Detects tabular patterns (multiple whitespace-separated columns on
+    consecutive lines with similar column counts) and reconstructs them
+    as tab-separated values.
+
+    Parameters
+    ----------
+    lines : list[str]
+        Raw text lines from OCR output.
+
+    Returns
+    -------
+    str or None
+        Reconstructed table text (TSV) if tabular, or None if not.
+    """
+    if len(lines) < 2:
+        return None
+
+    # Split each line by 2+ whitespace chars to detect columns
+    parsed = [re.split(r"\s{2,}", line.strip()) for line in lines if line.strip()]
+    if len(parsed) < 2:
+        return None
+
+    # Check if most lines have a consistent column count (>= 2 cols)
+    col_counts = [len(row) for row in parsed]
+    most_common_count = max(set(col_counts), key=col_counts.count)
+
+    if most_common_count < 2:
+        return None
+
+    # At least half the lines must match the dominant column count
+    matching = sum(1 for c in col_counts if c == most_common_count)
+    if matching < len(parsed) / 2:
+        return None
+
+    # Reconstruct as TSV
+    return "\n".join("\t".join(row) for row in parsed)
+
+
+def merge_tabular_blocks(items: list[ContentItem]) -> list[ContentItem]:
+    """
+    Best-effort table reconstruction for OCR text.
+
+    Scans consecutive "value"-typed blocks. If 3+ consecutive value blocks
+    look tabular (detected by :func:`try_reconstruct_table`), they are merged
+    into a single "table"-typed ContentItem.
+
+    Non-tabular blocks and label/table blocks pass through unchanged.
+
+    Parameters
+    ----------
+    items : list[ContentItem]
+        Original OCR-extracted items.
+
+    Returns
+    -------
+    list[ContentItem]
+        Items with tabular runs merged into table blocks.
+    """
+    if len(items) < 3:
+        return items
+
+    result: list[ContentItem] = []
+    run: list[ContentItem] = []  # consecutive "value" blocks
+
+    def _flush_run() -> None:
+        """Flush accumulated value-block run, merging if tabular."""
+        if len(run) >= 3:
+            lines = [item.text for item in run]
+            table_text = try_reconstruct_table(lines)
+            if table_text is not None:
+                # Merge into a single table block
+                avg_conf = sum(it.confidence for it in run) / len(run)
+                result.append(ContentItem(
+                    type="table",
+                    text=table_text,
+                    page=run[0].page,
+                    bbox=run[0].bbox,
+                    confidence=round(avg_conf, 4),
+                    source=run[0].source,
+                ))
+                run.clear()
+                return
+        # Not tabular → emit individually
+        result.extend(run)
+        run.clear()
+
+    for item in items:
+        if item.type == "value":
+            run.append(item)
+        else:
+            _flush_run()
+            result.append(item)
+
+    _flush_run()
+    return result
