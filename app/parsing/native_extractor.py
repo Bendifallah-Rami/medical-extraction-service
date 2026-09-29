@@ -50,6 +50,7 @@ import pdfplumber
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
 from app.parsing.label_value_extractor import classify_block
+from app.parsing.bidi_utils import reconstruct_line_text
 from app.parsing.table_extractor import (
     extract_tables_native,
     bbox_overlaps_any,
@@ -299,8 +300,7 @@ def _fix_rtl_text(text: str) -> str:
     We reverse each Arabic-dominant word individually, leaving Latin text
     and numbers untouched.
     """
-    if not _has_rtl(text):
-        return text
+    return reconstruct_line_text(text)
 
     fixed_lines = []
     for line in text.split("\n"):

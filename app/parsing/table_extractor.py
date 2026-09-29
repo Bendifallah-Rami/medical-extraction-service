@@ -23,10 +23,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from bidi.algorithm import get_display
-
-
 from app.models.schemas import ContentItem
+from app.parsing.bidi_utils import reconstruct_line_text
 
 
 # Type alias for bounding boxes: (x0, y0, x1, y1)
@@ -88,7 +86,7 @@ def extract_tables_native(
             continue
 
         text = "\n".join(
-            "\t".join(str(get_display(str(cell))) if cell else "" for cell in row)
+            "\t".join(reconstruct_line_text(str(cell)) if cell else "" for cell in row)
             for row in data
         )
 
