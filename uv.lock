@@ -894,6 +894,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pymupdf" },
     { name = "pytesseract" },
+    { name = "python-bidi" },
     { name = "python-multipart" },
 ]
 
@@ -914,6 +915,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.3.0" },
     { name = "pymupdf", specifier = ">=1.24.1" },
     { name = "pytesseract", specifier = ">=0.3.10" },
+    { name = "python-bidi", specifier = ">=0.6.11" },
     { name = "python-multipart", specifier = ">=0.0.10" },
 ]
 

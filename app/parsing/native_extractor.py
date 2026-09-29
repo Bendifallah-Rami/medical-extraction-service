@@ -42,6 +42,8 @@ import io
 import logging
 import time
 from typing import Any
+import re
+import unicodedata
 
 import pymupdf  # PyMuPDF
 import pdfplumber
@@ -286,6 +288,42 @@ def _extract_page_blocks(
 
 
 
+def _has_rtl(text: str) -> bool:
+    """Return True if text contains any RTL characters."""
+    return any(unicodedata.bidirectional(ch) in ("AL", "AN", "R") for ch in text)
+
+def _fix_rtl_text(text: str) -> str:
+    """Fix reversed Arabic/Hebrew text extracted from PDFs.
+
+    PyMuPDF extracts RTL text with characters in reversed (visual LTR) order.
+    We reverse each Arabic-dominant word individually, leaving Latin text
+    and numbers untouched.
+    """
+    if not _has_rtl(text):
+        return text
+
+    fixed_lines = []
+    for line in text.split("\n"):
+        words = line.split(" ")
+        fixed_words = []
+        for word in words:
+            # Strip digits, punctuation, and tatweel (U+0640) to find alphabetic core
+            alpha_core = re.sub(r"[\d\u0640\s\-/.,;:()\[\]]+", "", word)
+            if not alpha_core:
+                # Purely numeric / punctuation / tatweel word — leave as-is
+                fixed_words.append(word)
+                continue
+
+            rtl_count = sum(1 for ch in alpha_core if unicodedata.bidirectional(ch) in ("AL", "R"))
+            
+            if rtl_count > len(alpha_core) / 2:
+                fixed_words.append(word[::-1])
+            else:
+                fixed_words.append(word)
+        fixed_lines.append(" ".join(fixed_words))
+    return "\n".join(fixed_lines)
+
+
 def _join_block_text(block: dict[str, Any]) -> str:
     """
     Reconstruct the full text of a PyMuPDF block from its lines and spans.
@@ -313,7 +351,8 @@ def _join_block_text(block: dict[str, Any]) -> str:
     for line in block.get("lines", []):
         # Join all spans in the line into a single string
         line_text = "".join(span.get("text", "") for span in line.get("spans", []))
-        lines.append(line_text)
+        # Fix RTL ordering for Arabic/Hebrew text using our custom word-reversal logic
+        lines.append(_fix_rtl_text(line_text))
 
     # Join lines with newline to preserve paragraph structure
     return "\n".join(lines)

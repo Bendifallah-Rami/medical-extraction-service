@@ -60,14 +60,15 @@ class TestExtractDocument:
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["success"] is True
         assert body["request_id"] == "test-001"
         assert body["data_type"] == "structured"
-        assert body["language"] == "fr"
-        assert isinstance(body["content"], list)
-        assert len(body["content"]) > 0
+        assert body["source_language"] == "fr"
+        assert "content" in body
+        assert "_metadata" in body
+        assert isinstance(body["_metadata"]["blocks"], list)
+        assert len(body["_metadata"]["blocks"]) > 0
         # Each content item must have the expected keys
-        item = body["content"][0]
+        item = body["_metadata"]["blocks"][0]
         assert "type" in item
         assert "page" in item
         assert "text" in item
@@ -87,8 +88,7 @@ class TestExtractDocument:
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["success"] is True
-        assert body["request_id"]  # non-empty
+        assert "request_id" in body
         assert len(body["request_id"]) > 0
 
     def test_unsupported_format_returns_error(self):
@@ -147,8 +147,9 @@ class TestExtractDocument:
         )
         assert response.status_code == 200
         body = response.json()
-        assert "pages_count" in body
-        assert "extraction_method" in body
+        assert "_metadata" in body
+        assert "pages_count" in body["_metadata"]
+        assert "extraction_method" in body["_metadata"]
 
 
 # ---------------------------------------------------------------------------

@@ -23,6 +23,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from bidi.algorithm import get_display
+
+
 from app.models.schemas import ContentItem
 
 
@@ -67,13 +70,25 @@ def extract_tables_native(
     items: list[ContentItem] = []
     table_bboxes: list[BBox] = []
 
+    page_area = plumb_page.width * plumb_page.height
+
     for table in tables:
         bbox: BBox = table.bbox  # (x0, y0, x1, y1)
+        
+        # Filter out tables that cover almost the entire page (likely page borders).
+        # This prevents headers/footers from being swallowed into a giant messy table.
+        table_area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+        if table_area > 0.8 * page_area:
+            continue
+
         table_bboxes.append(bbox)
 
         data = table.extract()
+        if not data:
+            continue
+
         text = "\n".join(
-            "\t".join(str(cell) if cell else "" for cell in row)
+            "\t".join(str(get_display(str(cell))) if cell else "" for cell in row)
             for row in data
         )
 
