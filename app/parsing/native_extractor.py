@@ -50,7 +50,7 @@ import pdfplumber
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
 from app.parsing.label_value_extractor import classify_block
-from app.parsing.bidi_utils import reconstruct_line_text
+from app.parsing.bidi_utils import reconstruct_line_text, fix_arabic_word_order
 from app.parsing.table_extractor import (
     extract_tables_native,
     bbox_overlaps_any,
@@ -332,9 +332,15 @@ def _join_block_text(block: dict[str, Any]) -> str:
         block["lines"]         → list of line dicts
         line["spans"]          → list of span dicts
         span["text"]           → the actual text string
+        span["origin"]         → (x, y) glyph origin in PDF points
 
-    We join spans within a line with no separator (they are already
-    contiguous), and join lines with a newline.
+    Two-step Arabic fix per line
+    ----------------------------
+    1. ``_fix_rtl_text()`` (character-level): reverses Arabic character runs
+       that are stored in visual reversed order (Presentation-Form PDFs).
+    2. ``fix_arabic_word_order()`` (word-level): reverses the token sequence
+       when span x-origins increase left-to-right, which is the signature of
+       Chrome / Skia PDFs that store Arabic glyphs in visual LTR order.
 
     Parameters
     ----------
@@ -349,10 +355,18 @@ def _join_block_text(block: dict[str, Any]) -> str:
     lines: list[str] = []
 
     for line in block.get("lines", []):
+        spans = line.get("spans", [])
+        # Collect span origins for word-order detection
+        origin_xs: list[float] = [
+            float(span.get("origin", (0.0, 0.0))[0]) for span in spans
+        ]
         # Join all spans in the line into a single string
-        line_text = "".join(span.get("text", "") for span in line.get("spans", []))
-        # Fix RTL ordering for Arabic/Hebrew text using our custom word-reversal logic
-        lines.append(_fix_rtl_text(line_text))
+        line_text = "".join(span.get("text", "") for span in spans)
+        # Step 1: character-level RTL fix (reversed chars within a word)
+        line_text = _fix_rtl_text(line_text)
+        # Step 2: word-level RTL fix (reversed word order from Chrome/Skia PDFs)
+        line_text = fix_arabic_word_order(line_text, origin_xs=origin_xs)
+        lines.append(line_text)
 
     # Join lines with newline to preserve paragraph structure
     return "\n".join(lines)
