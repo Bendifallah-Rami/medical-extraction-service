@@ -42,12 +42,15 @@ import io
 import logging
 import time
 from typing import Any
+import re
+import unicodedata
 
 import pymupdf  # PyMuPDF
 import pdfplumber
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
 from app.parsing.label_value_extractor import classify_block
+from app.parsing.bidi_utils import reconstruct_line_text, fix_arabic_word_order
 from app.parsing.table_extractor import (
     extract_tables_native,
     bbox_overlaps_any,
@@ -286,6 +289,41 @@ def _extract_page_blocks(
 
 
 
+def _has_rtl(text: str) -> bool:
+    """Return True if text contains any RTL characters."""
+    return any(unicodedata.bidirectional(ch) in ("AL", "AN", "R") for ch in text)
+
+def _fix_rtl_text(text: str) -> str:
+    """Fix reversed Arabic/Hebrew text extracted from PDFs.
+
+    PyMuPDF extracts RTL text with characters in reversed (visual LTR) order.
+    We reverse each Arabic-dominant word individually, leaving Latin text
+    and numbers untouched.
+    """
+    return reconstruct_line_text(text)
+
+    fixed_lines = []
+    for line in text.split("\n"):
+        words = line.split(" ")
+        fixed_words = []
+        for word in words:
+            # Strip digits, punctuation, and tatweel (U+0640) to find alphabetic core
+            alpha_core = re.sub(r"[\d\u0640\s\-/.,;:()\[\]]+", "", word)
+            if not alpha_core:
+                # Purely numeric / punctuation / tatweel word — leave as-is
+                fixed_words.append(word)
+                continue
+
+            rtl_count = sum(1 for ch in alpha_core if unicodedata.bidirectional(ch) in ("AL", "R"))
+            
+            if rtl_count > len(alpha_core) / 2:
+                fixed_words.append(word[::-1])
+            else:
+                fixed_words.append(word)
+        fixed_lines.append(" ".join(fixed_words))
+    return "\n".join(fixed_lines)
+
+
 def _join_block_text(block: dict[str, Any]) -> str:
     """
     Reconstruct the full text of a PyMuPDF block from its lines and spans.
@@ -294,9 +332,15 @@ def _join_block_text(block: dict[str, Any]) -> str:
         block["lines"]         → list of line dicts
         line["spans"]          → list of span dicts
         span["text"]           → the actual text string
+        span["origin"]         → (x, y) glyph origin in PDF points
 
-    We join spans within a line with no separator (they are already
-    contiguous), and join lines with a newline.
+    Two-step Arabic fix per line
+    ----------------------------
+    1. ``_fix_rtl_text()`` (character-level): reverses Arabic character runs
+       that are stored in visual reversed order (Presentation-Form PDFs).
+    2. ``fix_arabic_word_order()`` (word-level): reverses the token sequence
+       when span x-origins increase left-to-right, which is the signature of
+       Chrome / Skia PDFs that store Arabic glyphs in visual LTR order.
 
     Parameters
     ----------
@@ -311,8 +355,17 @@ def _join_block_text(block: dict[str, Any]) -> str:
     lines: list[str] = []
 
     for line in block.get("lines", []):
+        spans = line.get("spans", [])
+        # Collect span origins for word-order detection
+        origin_xs: list[float] = [
+            float(span.get("origin", (0.0, 0.0))[0]) for span in spans
+        ]
         # Join all spans in the line into a single string
-        line_text = "".join(span.get("text", "") for span in line.get("spans", []))
+        line_text = "".join(span.get("text", "") for span in spans)
+        # Step 1: character-level RTL fix (reversed chars within a word)
+        line_text = _fix_rtl_text(line_text)
+        # Step 2: word-level RTL fix (reversed word order from Chrome/Skia PDFs)
+        line_text = fix_arabic_word_order(line_text, origin_xs=origin_xs)
         lines.append(line_text)
 
     # Join lines with newline to preserve paragraph structure

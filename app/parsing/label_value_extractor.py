@@ -96,24 +96,40 @@ def is_label_candidate(text: str) -> bool:
 
 
 def _find_split(text: str) -> tuple[str, str, str] | None:
-    """Find a valid label-value split in the text. Returns (label, sep, value)."""
-    # 1. Unconditional/Safe separators
+    """Find a valid label-value split in the text. Returns (label, sep, value).
+
+    Colon-split guards
+    ------------------
+    A bare ':' in Arabic prose does NOT signal a label/value boundary —
+    Arabic uses ':' as a sentence-ending punctuation (like a question mark).
+    We refuse the split when either:
+      * The colon is at the very end of the text (no value after it), or
+      * The left side is longer than 80 chars (it's a sentence, not a label).
+    """
     if ":" in text:
         parts = text.split(":", 1)
-        return parts[0].strip(), ":", parts[1].strip()
+        label_candidate = parts[0].strip()
+        value_candidate = parts[1].strip()
+        # Reject: colon at end of string (nothing after it)
+        if not value_candidate:
+            return None
+        # Reject: left side is too long to be a label (Arabic prose)
+        if len(label_candidate) > 80:
+            return None
+        return label_candidate, ":", value_candidate
+
     if " = " in text:
         parts = text.split(" = ", 1)
         return parts[0].strip(), "=", parts[1].strip()
-        
-    # 2. Conditional separators (only split if left side is a known label)
-    # Order matters: check longer/spaced separators first
+
+    # Conditional separators (only split if left side is a known label)
     for sep in [" - ", " – ", " -> ", " → ", " > ", "-", "–", ">"]:
         if sep in text:
             parts = text.split(sep, 1)
             candidate = parts[0].strip().lower()
             if candidate in MEDICAL_LABEL_KEYWORDS:
                 return parts[0].strip(), sep.strip(), parts[1].strip()
-    
+
     return None
 
 

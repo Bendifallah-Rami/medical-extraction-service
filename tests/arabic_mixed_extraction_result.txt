@@ -1,0 +1,326 @@
+======================================================================
+ARABIC EXTRACTION RESULT -- arabic_mixed_test.pdf
+======================================================================
+Extraction method : native
+Pages             : 1
+Total blocks      : 34
+
+-- Block 001 --------------------------------------------------
+  type       : table
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (55.3, 550.0, 555.3, 650.0)
+  text       :
+    المعدل	المؤسسة	الشعبة	الترتيب
+    10.84	(ةزابيت) ةزابيت ةعماج	A00LAL04:ايجولونكت و مولع	1
+    12.06	(البليدة) 1 البليدة جامعة	C01LAL01:آلي إعالم	2
+    11.30	(الجزائر) 1 الجزائر جامعة	G02LAL01:قوقح — Droit	3
+    13.15	USTHB (Bab Ezzouar)	F00LAL02:ةيداصتقا مولع	4
+
+-- Block 002 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (341.3, 34.0, 555.3, 59.5)
+  text       :
+    الجمهورية الجزائرية الديمقراطية الشعبية
+
+-- Block 003 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (395.8, 56.1, 555.3, 78.2)
+  text       :
+    وزارة التعليم العالي و البحث العلمي
+
+-- Block 004 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (162.6, 90.3, 432.7, 102.7)
+  text       :
+    PAGE DE TEST — EXTRACTION ARABE / FRANÇAIS / ANGLAIS
+
+-- Block 005 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (438.6, 117.2, 555.3, 137.6)
+  text       :
+    أولا:
+
+-- Block 006 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (438.6, 117.2, 555.3, 137.6)
+  text       :
+    فقرة باللغة العربية فقط
+
+-- Block 007 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (261.6, 139.2, 555.3, 159.6)
+  text       :
+    تعلن المديرية العامة عن فتح باب التسجيلات الخاصة بالموسم الجامعي
+
+-- Block 008 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (251.6, 157.2, 555.3, 195.6)
+  text       :
+    الجديد ابتداء من تاريخ اليوم، وذلك عبر المنصة الرقمية الموحدة
+    المخصصة لهذا الغرض، مع دعوة جميع الطلبة المعنيين إلى الالتزام بالآجال
+
+-- Block 009 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (323.3, 193.2, 555.3, 213.6)
+  text       :
+    .المحددة لتفادي أي تأخير قد يؤثر على مسارهم الدراسي
+
+-- Block 010 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (418.6, 221.2, 555.3, 241.6)
+  text       :
+    ثانيا:
+
+-- Block 011 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (418.6, 221.2, 555.3, 241.6)
+  text       :
+    نص مختلط عربي و فرنسي
+
+-- Block 012 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (148.7, 243.2, 555.3, 263.6)
+  text       :
+    Université des Sciences et de la Technologie Houari Boumediene:
+
+-- Block 013 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (148.7, 243.2, 555.3, 263.6)
+  text       :
+    المؤسسة
+
+-- Block 014 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (226.6, 261.2, 555.3, 299.6)
+  text       :
+    Génie Logiciel et Systèmes:
+
+-- Block 015 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (226.6, 261.2, 555.3, 299.6)
+  text       :
+    — الفرعInformatique :الشعبة
+    22/01/2026 : — تاريخ التسجيلRAMI BENDIFALLAH :الاسم و اللقب
+
+-- Block 016 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (415.1, 307.2, 555.3, 327.6)
+  text       :
+    ثالثا:
+
+-- Block 017 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (415.1, 307.2, 555.3, 327.6)
+  text       :
+    نص مختلط عربي و إنجليزي
+
+-- Block 018 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (185.2, 329.2, 555.3, 367.6)
+  text       :
+    Faculty:
+
+-- Block 019 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (185.2, 329.2, 555.3, 367.6)
+  text       :
+    — كلية علوم الإعلام الآليDepartment: قسم الذكاء الاصطناعي
+    Status: ( مقبولAdmitted) — Result: ( ناجحPassed) with Average 14.62
+
+-- Block 020 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (262.9, 365.2, 555.3, 385.6)
+  text       :
+    Email:
+
+-- Block 021 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (262.9, 365.2, 555.3, 385.6)
+  text       :
+    rami.bendifallah@esi.dz — 0555123456 :الهاتف
+
+-- Block 022 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (389.4, 393.2, 555.3, 413.6)
+  text       :
+    (label:
+
+-- Block 023 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (389.4, 393.2, 555.3, 413.6)
+  text       :
+    value) رابعا: بطاقة معلومات
+
+-- Block 024 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (339.9, 415.2, 555.3, 453.6)
+  text       :
+    اللقب و الاسم:
+
+-- Block 025 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (339.9, 415.2, 555.3, 453.6)
+  text       :
+    اسحاق العزيز
+    بسيدي غيلاس22/01/2006:تاريخ و مكان الازدياد
+
+-- Block 026 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (393.7, 451.2, 555.3, 507.6)
+  text       :
+    32512614:
+
+-- Block 027 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (393.7, 451.2, 555.3, 507.6)
+  text       :
+    الرقم التعريفي الوطني
+    14.62/20:المعدل العام
+    Décision : Admis — القرار:مقبول
+
+-- Block 028 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (462.3, 519.2, 555.3, 539.6)
+  text       :
+    خامسا:
+
+-- Block 029 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (462.3, 519.2, 555.3, 539.6)
+  text       :
+    جدول الترتيب
+
+-- Block 030 --------------------------------------------------
+  type       : label
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (426.5, 657.2, 555.3, 677.6)
+  text       :
+    سادسا:
+
+-- Block 031 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (426.5, 657.2, 555.3, 677.6)
+  text       :
+    أرقام داخل جملة عربية
+
+-- Block 032 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (257.2, 679.2, 555.3, 699.6)
+  text       :
+    . شعبة مختلفة37  طالبا موزعين على4582 بلغ عدد المسجلين هذا العام
+
+-- Block 033 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (258.0, 697.2, 555.3, 717.6)
+  text       :
+    .15/09/2026  و01/09/2026  طالبا جديدا بين تاريخ128 تم تسجيل
+
+-- Block 034 --------------------------------------------------
+  type       : value
+  page       : 0
+  confidence : 1.00
+  source     : native
+  bbox       : (40.0, 803.3, 372.6, 814.3)
+  text       :
+    Generated test file — logical Arabic text reversed here only for glyph rendering, not extraction.
+
+======================================================================
+END OF REPORT
+======================================================================
