@@ -1,9 +1,9 @@
 """
-Label Mapper — app/parsing/label_mapper.py
+Label Mapper - app/parsing/label_mapper.py
 
 Objectif (Dev B - Phase 2) :
-Construire la table de correspondance entre les labels bruts détectés
-("Diagnostic :", "Traitement :", "Allergies :", etc.) et les clés MS2 
+Construire la table de correspondance entre les labels bruts detectes
+("Diagnostic :", "Traitement :", "Allergies :", etc.) et les cles MS2
 reconnues dans DEFAULT_TRANSLATABLE_KEYS (diagnosis, treatment, etc.).
 """
 
@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 # Contrat MS2
 # ---------------------------------------------------------------------------
 
-# Clés acceptées par MS2 pour la traduction (extrait de app/services/pipeline.py de MS2)
 DEFAULT_TRANSLATABLE_KEYS = frozenset({
     "diagnosis", "treatment", "notes", "note",
     "condition", "conditions", "allergies", "allergy",
@@ -27,8 +26,6 @@ DEFAULT_TRANSLATABLE_KEYS = frozenset({
     "history", "anamnesis",
 })
 
-# Labels dont la valeur est toujours non-traduisible
-# map_label() retourne None pour ces labels afin qu'ils soient exclus de `content`
 NON_TRANSLATABLE_LABELS = {
     # Noms propres
     "patient", "nom", "prenom", "medecin", "docteur", "physician", "name", "first name", "last name",
@@ -36,116 +33,141 @@ NON_TRANSLATABLE_LABELS = {
     "date de naissance", "date", "dob",
     # Identifiants
     "reference", "n° dossier", "numero", "n°",
-    # Mesures et unités numériques (géré aussi par MS2 en filet de sécurité, mais on exclut dès MS1)
-    "dosage", "posologie", "poids", "taille", "tension", "age", "sexe", "gender", 
+    # Mesures et unites numeriques
+    "dosage", "posologie", "poids", "taille", "tension", "age", "sexe", "gender",
     "telephone", "tel", "phone", "adresse", "address", "groupe sanguin", "blood pressure",
+    # Arabic non-translatable
+    "الاسم", "اللقب", "الاسم واللقب", "اسم المريض",
+    "تاريخ الميلاد", "التاريخ", "تاريخ",
+    "رقم الملف", "رقم الهاتف", "الهاتف", "العنوان",
+    "العمر", "الجنس", "الوزن", "الطول", "الضغط", "فصيلة الدم",
+    "الطبيب", "الدكتور",
 }
 
-# ---------------------------------------------------------------------------
-# Table de correspondance (Mapping)
-# ---------------------------------------------------------------------------
-
-# Mapping des labels normalisés (sans accent, minuscules) vers les clés MS2
-LABEL_TO_MS2_KEY = {
-    # --- Diagnostic / Condition ---
-    "diagnostic": "diagnosis",
-    "diagnostique": "diagnosis",
-    "diagnosis": "diagnosis",
-    "motif": "reason",
-    "motif de consultation": "reason",
-    
-    # --- Traitement / Médication ---
-    "traitement": "treatment",
-    "treatment": "treatment",
-    "ordonnance": "prescription",
-    "prescription": "prescription",
-    
-    # --- Allergies ---
-    "allergie": "allergies",
-    "allergies": "allergies",
-    "allergy": "allergies",
-    
-    # --- Antécédents ---
-    "antecedents": "history",
-    "history": "history",
-    
-    # --- Observations / Notes ---
-    "observation": "observations",
-    "observations": "observations",
-    "note": "notes",
-    "notes": "notes",
-    
-    # --- Examens / Résultats ---
-    "resultat": "findings",
-    "resultats": "findings",
-    "result": "findings",
-    "results": "findings",
-    "examen": "findings",
-    "examens": "findings",
-    "analyse": "findings",
-    "analyses": "findings",
-    "biologie": "findings",
-    "radiologie": "findings",
+LABEL_TO_MS2_KEY: dict[str, str] = {
+    # French/English
+    "diagnostic": "diagnosis", "diagnostique": "diagnosis", "diagnosis": "diagnosis",
+    "motif": "reason", "motif de consultation": "reason",
+    "traitement": "treatment", "treatment": "treatment",
+    "ordonnance": "prescription", "prescription": "prescription",
+    "medication": "medication", "medications": "medications",
+    "medicament": "medication", "medicaments": "medications",
+    "allergie": "allergies", "allergies": "allergies", "allergy": "allergies",
+    "antecedents": "history", "history": "history", "anamnesis": "anamnesis",
+    "observation": "observations", "observations": "observations",
+    "note": "notes", "notes": "notes",
+    "commentaire": "comments", "commentaires": "comments", "comment": "comments",
+    "resultat": "findings", "resultats": "findings", "result": "findings", "results": "findings",
+    "examen": "findings", "examens": "findings",
+    "analyse": "findings", "analyses": "findings",
+    "biologie": "findings", "radiologie": "findings",
+    "finding": "finding", "findings": "findings",
+    "symptome": "symptoms", "symptomes": "symptoms", "symptom": "symptoms", "symptoms": "symptoms",
+    "plainte": "complaints", "plaintes": "complaints", "complaint": "complaints",
+    "resume": "summary", "summary": "summary", "description": "description",
+    # Arabic
+    "التشخيص": "diagnosis",
+    "التشخيص الطبي": "diagnosis",
+    "الحالة": "condition",
+    "الحالة المرضية": "condition",
+    "سبب الزيارة": "reason",
+    "سبب الاستشارة": "reason",
+    "العلاج": "treatment",
+    "العلاج الموصوف": "treatment",
+    "الوصفة": "prescription",
+    "الوصفة الطبية": "prescription",
+    "الدواء": "medication",
+    "الادوية": "medications",
+    "الأدوية": "medications",
+    "الدواء الموصوف": "medication",
+    "حساسية": "allergies",
+    "الحساسية": "allergies",
+    "الحساسيات": "allergies",
+    "السوابق": "history",
+    "السوابق المرضية": "history",
+    "التاريخ المرضي": "history",
+    "الملاحظات": "observations",
+    "ملاحظة": "observation",
+    "ملاحظات": "observations",
+    "تعليق": "comments",
+    "تعليقات": "comments",
+    "النتيجة": "findings",
+    "النتائج": "findings",
+    "الفحص": "findings",
+    "الفحوصات": "findings",
+    "التحليل": "findings",
+    "التحاليل": "findings",
+    "الأشعة": "findings",
+    "نتائج التحاليل": "findings",
+    "نتائج الفحوصات": "findings",
+    "الأعراض": "symptoms",
+    "عرض": "symptom",
+    "الشكوى": "complaints",
+    "الشكاوى": "complaints",
+    "ملخص": "summary",
+    "الملخص": "summary",
+    "وصف": "description",
 }
 
-# ---------------------------------------------------------------------------
-# API Publique
-# ---------------------------------------------------------------------------
 
 def _normalize_label(raw_label: str) -> str:
+    """Normalise: lowercase, strip Latin accents, strip Arabic vowel harakat.
+
+    Implementation notes
+    --------------------
+    NFD decomposes letters into base + combining marks (category Mn).
+
+    For Latin text all Mn marks are accent diacritics (e.g. é -> e).
+    For Arabic, NFD decomposes ئ (U+0626) into ي (U+064A) + Arabic Hamza
+    Above (U+0654, category Mn).  Stripping ALL Mn, or stripping the full
+    range U+064B-U+065F, destroys the hamza and corrupts النتائج → النتايج.
+
+    Correct strategy
+    ----------------
+    1. Strip only Latin combining marks (U+0300–U+036F).
+    2. Strip Arabic VOWEL harakat only: U+064B–U+0652
+         U+064B ARABIC FATHATAN
+         U+064C ARABIC DAMMATAN
+         U+064D ARABIC KASRATAN
+         U+064E ARABIC FATHA
+         U+064F ARABIC DAMMA
+         U+0650 ARABIC KASRA
+         U+0651 ARABIC SHADDA
+         U+0652 ARABIC SUKUN
+       NOT U+0654 (ARABIC HAMZA ABOVE) or U+0655 (ARABIC HAMZA BELOW)
+       which are structural components of letters like ئ, ؤ, أ, إ.
+    3. Re-compose with NFC to restore any precomposed Arabic forms.
     """
-    Normalise le label : minuscules, suppression des accents, 
-    et nettoyage des caractères de ponctuation finaux.
-    """
-    # Nettoyage de base : espaces et ":" à la fin
     text = raw_label.strip().rstrip(":")
-    # Minuscules
     text = text.lower()
-    # Suppression des accents
+    # Decompose to base + combining marks
+    nfd = unicodedata.normalize("NFD", text)
+    # Strip ONLY Latin combining marks (U+0300 – U+036F)
     text = "".join(
-        c for c in unicodedata.normalize("NFD", text) 
-        if unicodedata.category(c) != "Mn"
+        c for c in nfd
+        if not (unicodedata.category(c) == "Mn" and "\u0300" <= c <= "\u036f")
     )
+    # Strip Arabic vowel harakat (U+064B – U+0652 only, NOT hamza U+0654/U+0655)
+    text = "".join(c for c in text if not ("\u064b" <= c <= "\u0652"))
+    # Re-compose so decomposed Arabic letters (e.g. ي + ◌ٔ) become ئ
+    text = unicodedata.normalize("NFC", text)
     return text.strip()
 
 
+
+
 def map_label(raw_label: str) -> str | None:
-    """
-    Mappe un label extrait du document vers une clé standard MS2.
-    
-    Paramètres
-    ----------
-    raw_label : str
-        Le label brut (ex: "Diagnostic :", "Antécédents")
-        
-    Retourne
-    --------
-    str | None
-        La clé MS2 correspondante (ex: "diagnosis").
-        Retourne None si le label est inconnu, ou s'il fait partie 
-        des champs exclus (non-traduisibles).
-    """
+    """Map an extracted label to an MS2 key, or None if not translatable."""
     if not raw_label:
         return None
-        
     normalized = _normalize_label(raw_label)
-    
     if not normalized:
         return None
-        
-    # Exclusion stricte des labels non-traduisibles
     if normalized in NON_TRANSLATABLE_LABELS:
         return None
-        
-    # Recherche dans la table de correspondance
     mapped_key = LABEL_TO_MS2_KEY.get(normalized)
-    
-    # Si la clé n'est pas trouvée, retourne None
     if not mapped_key:
         return None
-        
-    # Sécurité ultime : on s'assure que la clé mappée est bien acceptée par MS2
     if mapped_key in DEFAULT_TRANSLATABLE_KEYS:
         return mapped_key
-        
     return None
