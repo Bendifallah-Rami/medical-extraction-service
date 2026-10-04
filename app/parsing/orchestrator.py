@@ -269,7 +269,7 @@ def _extract_image_path(
             extra={"request_id": request_id},
         )
         raise RuntimeError(
-            "Could not open image file — it may be corrupted."
+            f"[{ErrorCode.DOCUMENT_UNREADABLE}] Could not open image file — it may be corrupted."
         ) from exc
 
     # Convert PIL → OpenCV numpy array

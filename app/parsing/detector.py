@@ -37,6 +37,8 @@ from enum import Enum
 
 import pymupdf  # PyMuPDF
 
+from app.models.schemas import ErrorCode
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -228,7 +230,7 @@ def _detect_pdf_type(file_bytes: bytes, *, request_id: str = "-") -> DocumentTyp
             type(exc).__name__,
             extra={"request_id": request_id},
         )
-        raise RuntimeError("Could not parse PDF file — it may be corrupted.") from exc
+        raise RuntimeError(f"[{ErrorCode.DOCUMENT_UNREADABLE}] Could not parse PDF file — it may be corrupted.") from exc
 
     page_count = pdf.page_count
 
