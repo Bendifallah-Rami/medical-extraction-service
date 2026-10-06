@@ -156,6 +156,14 @@ def _normalize_label(raw_label: str) -> str:
 
 
 
+def is_non_translatable_label(raw_label: str) -> bool:
+    """Return True if raw_label matches an excluded non-translatable header (e.g. patient name, date)."""
+    if not raw_label:
+        return False
+    normalized = _normalize_label(raw_label)
+    return normalized in NON_TRANSLATABLE_LABELS
+
+
 def map_label(raw_label: str) -> str | None:
     """Map an extracted label to an MS2 key, or None if not translatable."""
     if not raw_label:

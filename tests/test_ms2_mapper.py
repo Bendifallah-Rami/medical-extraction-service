@@ -118,3 +118,61 @@ def test_ms2_mapper_metadata_retention():
     assert len(metadata["blocks"]) == 3
     assert metadata["blocks"][0]["text"] == "Date :"
     assert metadata["blocks"][2]["type"] == "table"
+
+
+def test_ms2_mapper_unlabelled_handwritten_prescription():
+    """
+    Test 5 : Ordonnance manuscrite sans labels formels.
+    Les lignes de médicaments et posologies doivent être acheminées vers 'prescription'.
+    """
+    items = [
+        ContentItem(type="value", text="Augmentin 1g 1 sachet matin et soir pendant 7 jours", page=0, confidence=0.91, source="ocr_trocr"),
+        ContentItem(type="value", text="Doliprane 1000mg 1 cp si douleur ou fievre", page=0, confidence=0.88, source="ocr_trocr"),
+    ]
+    result = ExtractionResult(pages_count=1, extraction_method="ocr_trocr", content=items)
+
+    ms2_payload = map_to_ms2_format(result, "REQ-005", "fr", "en")
+    content = ms2_payload["content"]
+
+    assert "prescription" in content
+    assert "Augmentin 1g" in content["prescription"]
+    assert "Doliprane 1000mg" in content["prescription"]
+
+
+def test_ms2_mapper_unlabelled_handwritten_doctor_notes():
+    """
+    Test 6 : Notes médicales manuscrites sans labels.
+    Les observations cliniques doivent être acheminées vers 'notes'.
+    """
+    items = [
+        ContentItem(type="value", text="Patient febrile avec toux grasse depuis 3 jours", page=0, confidence=0.87, source="ocr_trocr"),
+        ContentItem(type="value", text="Rales bronchiques bilateraux a l'auscultation", page=0, confidence=0.85, source="ocr_trocr"),
+    ]
+    result = ExtractionResult(pages_count=1, extraction_method="ocr_trocr", content=items)
+
+    ms2_payload = map_to_ms2_format(result, "REQ-006", "fr", "en")
+    content = ms2_payload["content"]
+
+    assert "notes" in content
+    assert "Patient febrile" in content["notes"]
+    assert "Rales bronchiques" in content["notes"]
+
+
+def test_ms2_mapper_arabic_handwritten_prescription():
+    """
+    Test 7 : Ordonnance manuscrite en arabe.
+    Doit être acheminée vers 'prescription'.
+    """
+    items = [
+        ContentItem(type="value", text="أموكسيسيلين 500 مغ كبسولة 3 مرات يوميا", page=0, confidence=0.90, source="ocr_trocr"),
+        ContentItem(type="value", text="باراسيتامول 1 غرام عند الحاجة", page=0, confidence=0.89, source="ocr_trocr"),
+    ]
+    result = ExtractionResult(pages_count=1, extraction_method="ocr_trocr", content=items)
+
+    ms2_payload = map_to_ms2_format(result, "REQ-007", "ar", "fr")
+    content = ms2_payload["content"]
+
+    assert "prescription" in content
+    assert "أموكسيسيلين" in content["prescription"]
+    assert "باراسيتامول" in content["prescription"]
+

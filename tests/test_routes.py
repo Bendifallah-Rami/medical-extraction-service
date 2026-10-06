@@ -151,6 +151,40 @@ class TestExtractDocument:
         assert "pages_count" in body["_metadata"]
         assert "extraction_method" in body["_metadata"]
 
+    @patch("app.api.routes.extract_document")
+    def test_endpoint_handwritten_mode_with_arabic(self, mock_extract):
+        """Endpoint accepts mode='handwritten' and lang='ar', setting source_language to 'ar'."""
+        mock_extract.return_value = ExtractionResult(
+            pages_count=1,
+            extraction_method="ocr_trocr",
+            content=[
+                ContentItem(
+                    type="value",
+                    text="أموكسيسيلين 500 مغ كبسولة",
+                    page=0,
+                    bbox=(10, 10, 100, 30),
+                    confidence=0.92,
+                    source="ocr_trocr",
+                )
+            ],
+        )
+        fake_img = io.BytesIO(b"fake image bytes")
+        response = client.post(
+            "/extract/document",
+            files={"file": ("prescription_arabe.png", fake_img, "image/png")},
+            data={"request_id": "ar-001", "mode": "handwritten", "lang": "ar"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["source_language"] == "ar"
+        assert body["_metadata"]["extraction_method"] == "ocr_trocr"
+        assert "prescription" in body["content"]
+        assert "أموكسيسيلين" in body["content"]["prescription"]
+        mock_extract.assert_called_once()
+        _, kwargs = mock_extract.call_args
+        assert kwargs["mode"] == "handwritten"
+        assert kwargs["lang"] == "ar"
+
 
 # ---------------------------------------------------------------------------
 # POST /extract  (text utility endpoint)

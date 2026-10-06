@@ -537,3 +537,104 @@ def preprocess(
     )
 
     return result
+
+
+# Longest image side (px) fed to the handwriting pipeline. Larger photos are
+# downscaled: TrOCR resizes every line crop to 384x384, so extra pixels only
+# cost time, and upscaling low-DPI photos (as printed OCR does) just blurs ink.
+HTR_MAX_SIDE: int = 2400
+
+# Maximum skew (degrees) corrected for handwriting.
+HTR_MAX_SKEW: float = 8.0
+
+
+def _estimate_skew_projection(gray: np.ndarray) -> float:
+    """
+    Estimate page skew by maximising the variance of the horizontal ink
+    projection (text lines are sharpest when the page is level).
+
+    Unlike ``deskew()`` this ignores table borders and photo backgrounds,
+    which fool the minAreaRect approach.
+    """
+    h, w = gray.shape[:2]
+    scale = 700.0 / max(h, w) if max(h, w) > 700 else 1.0
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
+
+    k = max(15, int(0.03 * max(small.shape[:2]))) | 1
+    bg = cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    diff = cv2.subtract(bg, small)
+    if int(diff.max()) < 20:
+        return 0.0
+    _, ink = cv2.threshold(diff, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+
+    sh, sw = ink.shape[:2]
+    center = (sw / 2.0, sh / 2.0)
+    best_angle, best_score = 0.0, -1.0
+    for angle in np.arange(-HTR_MAX_SKEW, HTR_MAX_SKEW + 0.01, 0.5):
+        m = cv2.getRotationMatrix2D(center, float(angle), 1.0)
+        rotated = cv2.warpAffine(ink, m, (sw, sh), flags=cv2.INTER_NEAREST)
+        score = float(np.var((rotated > 0).sum(axis=1)))
+        if score > best_score:
+            best_angle, best_score = float(angle), score
+    return best_angle
+
+
+def deskew_htr(image: np.ndarray) -> np.ndarray:
+    """Level a handwritten page; no-op for angles under 0.5 degrees."""
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    angle = _estimate_skew_projection(gray)
+    if abs(angle) < 0.5:
+        return image
+
+    h, w = image.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle, 1.0)
+    logger.debug("HTR deskew: corrected angle = %.2f°", angle)
+    return cv2.warpAffine(
+        image, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE
+    )
+
+
+def preprocess_htr(
+    image: np.ndarray,
+    source_dpi: int = DEFAULT_ASSUMED_DPI,
+    *,
+    request_id: str = "-",
+) -> np.ndarray:
+    """
+    Run an image preprocessing pipeline optimized for Handwritten Text Recognition (HTR).
+
+    Unlike traditional OCR engines that perform best on harsh 1-bit binary images,
+    Vision Transformer models (like TrOCR) achieve significantly higher accuracy
+    when subtle ink pressure gradients, anti-aliased edges, and stroke textures
+    are preserved.
+
+    Therefore, this pipeline:
+      - Downscales oversized photos to ``HTR_MAX_SIDE`` (never upscales: that only
+        blurs strokes and makes line segmentation slower)
+      - Converts to grayscale
+      - Corrects page skew from the ink line structure (robust to photo backgrounds)
+      - Lightly denoises scanner dust
+      - Intentionally SKIPS global Otsu binarization and CLAHE: lighting is
+        normalised later, per page and per line, by the HTR segmenter
+
+    ``source_dpi`` is accepted for API compatibility with ``preprocess``.
+    """
+    result = image
+    h, w = result.shape[:2]
+    longest = max(h, w)
+    if longest > HTR_MAX_SIDE:
+        s = HTR_MAX_SIDE / longest
+        result = cv2.resize(
+            result, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA
+        )
+
+    result = to_grayscale(result)
+    result = deskew_htr(result)
+    result = denoise(result)
+
+    logger.info(
+        "HTR preprocessing complete: output shape=%s",
+        result.shape,
+        extra={"request_id": request_id},
+    )
+    return result
