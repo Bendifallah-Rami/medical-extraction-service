@@ -21,6 +21,7 @@ from app.models.schemas import (
     ErrorCode,
     ExtractionResult,
 )
+from app.ocr.quality import detect_script_language
 from app.parsing.orchestrator import extract_document
 from app.parsing.ms2_mapper import map_to_ms2_format
 
@@ -73,14 +74,23 @@ async def extract(text: str, request_id: str | None = None):
 async def extract_document_endpoint(
     file: UploadFile,
     request_id: str = Form(default_factory=lambda: str(uuid.uuid4())),
+    mode: str = Form("auto"),
+    lang: str = Form("auto"),
 ):
     """
-    Upload a PDF document and receive structured extraction results.
+    Upload a document (PDF or image) and receive structured extraction results.
 
-    - Validates file extension (must be ``.pdf`` in Phase 1a).
-    - Validates file is non-empty.
-    - Delegates to ``extract_document()`` (stub for now).
-    - Wraps the result in the standard ``DocumentResponse`` envelope.
+    Parameters
+    ----------
+    file : UploadFile
+        Uploaded document file (PDF, PNG, JPG, etc.).
+    request_id : str
+        Tracing ID (generated automatically if omitted).
+    mode : str
+        Extraction mode: "auto" (default), "handwritten" (routes to TrOCR HTR),
+        or "printed" (standard OCR).
+    lang : str
+        Target script / language hint: "auto" (default), "fr", "ar", "en".
     """
 
     # --- Format is validated by the orchestrator ---
@@ -100,7 +110,7 @@ async def extract_document_endpoint(
     # --- Call extraction --------------------------------------
     try:
         result: ExtractionResult = extract_document(
-            file_bytes, filename, request_id=request_id
+            file_bytes, filename, request_id=request_id, mode=mode, lang=lang
         )
     except (ValueError, RuntimeError) as exc:
         logger.exception("Extraction failed for file '%s'", filename)
@@ -146,12 +156,14 @@ async def extract_document_endpoint(
         ) from exc
 
     # --- Build response ------------------------------------------------------
-    # On mappe le résultat brut de Rami (MS1) vers l'enveloppe MS2 
-    # (qui contient aussi _metadata pour MS3)
+    # source_language: explicit lang hint wins; otherwise Arabic only when Arabic
+    # letters are the majority of the extracted text (OCR noise must not flip it).
+    source_lang = detect_script_language(result.content, hint=lang)
+
     ms2_payload = map_to_ms2_format(
         extraction_result=result,
         request_id=request_id,
-        source_language="fr",
+        source_language=source_lang,
         target_language="en",
     )
     

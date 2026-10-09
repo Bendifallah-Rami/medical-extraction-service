@@ -61,8 +61,9 @@ import numpy as np
 import pymupdf
 
 from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
-from app.ocr.extractor import extract_ocr
-from app.ocr.preprocessor import preprocess, pil_to_cv2
+from app.ocr.extractor import extract_ocr, EXTRACTION_METHOD_TROCR
+from app.ocr.preprocessor import preprocess, pil_to_cv2, preprocess_htr
+from app.ocr.quality import needs_handwriting_pass, quality_score
 from app.parsing.detector import DocumentType, detect_document_type, is_supported_format
 from app.parsing.native_extractor import extract_native
 
@@ -92,6 +93,8 @@ def extract_document(
     filename: str,
     *,
     request_id: str = "-",
+    mode: str = "auto",
+    lang: str = "auto",
 ) -> ExtractionResult:
     """
     Extract structured content from a document file.
@@ -109,28 +112,17 @@ def extract_document(
     request_id : str, optional
         Tracing ID propagated through all pipeline logs.
         Never contains medical content.
+    mode : str, optional
+        Extraction mode: "auto" (default), "handwritten" (routes to TrOCR HTR),
+        or "printed" (standard OCR).
+    lang : str, optional
+        Target script / language: "auto" (default), "fr", "ar", "en".
 
     Returns
     -------
     ExtractionResult
         Structured extraction result. Always the same schema regardless
         of the document type or extraction path used.
-
-    Raises
-    ------
-    ValueError
-        - If the file format is not supported (UNSUPPORTED_FORMAT)
-        - If no text is found (TEXT_NOT_FOUND)
-        - If OCR confidence is too low (OCR_LOW_CONFIDENCE)
-    RuntimeError
-        - If both OCR engines fail (OCR_EXTRACTION_FAILED)
-        - If the file is corrupted and cannot be opened
-
-    Notes
-    -----
-    Rami should wrap this call in a try/except and map exceptions
-    to HTTP error responses using the error codes in the exception
-    message (e.g. "[TEXT_NOT_FOUND] No text found...").
     """
     t_start = time.perf_counter()
 
@@ -154,26 +146,47 @@ def extract_document(
     doc_type = detect_document_type(file_bytes, filename, request_id=request_id)
 
     logger.info(
-        "Document classified as: %s",
+        "Document classified as: %s (mode=%s, lang=%s)",
         doc_type.value,
+        mode,
+        lang,
         extra={"request_id": request_id},
     )
 
     # --- Step 3: Route to appropriate extractor ---
-    if doc_type == DocumentType.NATIVE_PDF:
+    if mode == "handwritten":
+        logger.info(
+            "Explicit handwritten mode requested — routing to TrOCR HTR path (lang=%s)",
+            lang,
+            extra={"request_id": request_id},
+        )
+        if doc_type == DocumentType.IMAGE:
+            result = _extract_image_path(
+                file_bytes, filename, request_id=request_id, mode="handwritten", lang=lang
+            )
+        else:
+            result = _extract_scanned_pdf_path(
+                file_bytes, filename, request_id=request_id, mode="handwritten", lang=lang
+            )
+    elif doc_type == DocumentType.NATIVE_PDF:
         result = _extract_native_path(file_bytes, filename, request_id=request_id)
 
     elif doc_type == DocumentType.IMAGE:
-        result = _extract_image_path(file_bytes, filename, request_id=request_id)
+        result = _extract_image_path(
+            file_bytes, filename, request_id=request_id, mode=mode, lang=lang
+        )
 
     else:  # DocumentType.SCANNED_PDF
-        result = _extract_scanned_pdf_path(file_bytes, filename, request_id=request_id)
+        result = _extract_scanned_pdf_path(
+            file_bytes, filename, request_id=request_id, mode=mode, lang=lang
+        )
 
     elapsed_ms = (time.perf_counter() - t_start) * 1000
 
     logger.info(
-        "Pipeline complete: doc_type=%s, pages=%d, blocks=%d, %.1f ms",
+        "Pipeline complete: doc_type=%s, mode=%s, pages=%d, blocks=%d, %.1f ms",
         doc_type.value,
+        mode,
         result.pages_count,
         len(result.content),
         elapsed_ms,
@@ -227,6 +240,8 @@ def _extract_image_path(
     filename: str,
     *,
     request_id: str = "-",
+    mode: str = "auto",
+    lang: str = "auto",
 ) -> ExtractionResult:
     """
     Route for IMAGE documents (JPEG, PNG, TIFF, etc.).
@@ -234,27 +249,15 @@ def _extract_image_path(
     Steps:
       1. Open the image with Pillow
       2. Convert to OpenCV numpy array
-      3. Run the preprocessing pipeline
-      4. Run OCR extraction
-
-    Parameters
-    ----------
-    file_bytes : bytes
-        Raw image bytes.
-    filename : str
-        Original filename.
-    request_id : str
-        Tracing ID.
-
-    Returns
-    -------
-    ExtractionResult
-        Extraction result with extraction_method="ocr".
+      3. Run the preprocessing pipeline (preprocess or preprocess_htr)
+      4. Run OCR extraction (with mode and lang routing)
     """
     from PIL import Image
 
     logger.info(
-        "Routing to image OCR extraction",
+        "Routing to image OCR extraction (mode=%s, lang=%s)",
+        mode,
+        lang,
         extra={"request_id": request_id},
     )
 
@@ -279,11 +282,69 @@ def _extract_image_path(
     dpi_info = pil_image.info.get("dpi", None)
     source_dpi = int(dpi_info[0]) if dpi_info else 72  # default to 72 if unknown
 
-    # Preprocess the image
-    preprocessed = preprocess(cv2_image, source_dpi=source_dpi, request_id=request_id)
+    # Preprocess the image: use HTR pipeline (preserves ink gradients) if handwritten
+    if mode == "handwritten":
+        preprocessed = preprocess_htr(cv2_image, source_dpi=source_dpi, request_id=request_id)
+        return extract_ocr(preprocessed, filename, request_id=request_id, mode="handwritten", lang=lang)
 
-    # Run OCR
-    return extract_ocr(preprocessed, filename, request_id=request_id)
+    # Standard / Printed OCR pass
+    preprocessed = preprocess(cv2_image, source_dpi=source_dpi, request_id=request_id)
+    try:
+        result = extract_ocr(preprocessed, filename, request_id=request_id, mode=mode, lang=lang)
+    except (ValueError, RuntimeError) as exc:
+        if mode == "auto":
+            logger.info(
+                "Auto mode: printed OCR failed (%s) — attempting TrOCR HTR pass",
+                exc,
+                extra={"request_id": request_id},
+            )
+            htr_preprocessed = preprocess_htr(cv2_image, source_dpi=source_dpi, request_id=request_id)
+            return extract_ocr(
+                htr_preprocessed,
+                filename,
+                request_id=request_id,
+                mode="handwritten",
+                lang=lang,
+            )
+        raise
+
+    # In "auto" mode: if printed OCR produced low confidence or low plausibility text
+    # (typical when handwriting is run through standard binarized OCR), re-run
+    # using the specialized HTR pipeline (preprocess_htr + TrOCR) and select the superior result.
+    if (
+        mode == "auto"
+        and result.extraction_method != EXTRACTION_METHOD_TROCR
+        and needs_handwriting_pass(result.content)
+    ):
+        logger.info(
+            "Auto mode: printed OCR quality indicates handwriting or degradation — running TrOCR HTR pass",
+            extra={"request_id": request_id},
+        )
+        try:
+            htr_preprocessed = preprocess_htr(cv2_image, source_dpi=source_dpi, request_id=request_id)
+            htr_result = extract_ocr(
+                htr_preprocessed,
+                filename,
+                request_id=request_id,
+                mode="handwritten",
+                lang=lang,
+            )
+            if quality_score(htr_result.content) >= quality_score(result.content):
+                logger.info(
+                    "Auto mode: TrOCR HTR result selected (score: %.3f vs %.3f)",
+                    quality_score(htr_result.content),
+                    quality_score(result.content),
+                    extra={"request_id": request_id},
+                )
+                result = htr_result
+        except Exception as exc:
+            logger.warning(
+                "TrOCR HTR pass in auto mode encountered error: %s; keeping initial result",
+                exc,
+                extra={"request_id": request_id},
+            )
+
+    return result
 
 
 def _extract_scanned_pdf_path(
@@ -291,42 +352,16 @@ def _extract_scanned_pdf_path(
     filename: str,
     *,
     request_id: str = "-",
+    mode: str = "auto",
+    lang: str = "auto",
 ) -> ExtractionResult:
     """
-    Route for SCANNED_PDF documents.
-
-    Each PDF page is rendered to an image, preprocessed, and OCR'd
-    individually. All page results are merged into a single ExtractionResult.
-
-    Steps per page:
-      1. Render page to a high-resolution pixmap (PyMuPDF)
-      2. Convert pixmap → numpy array (RGB → BGR for OpenCV)
-      3. Preprocess (resize, grayscale, deskew, denoise, CLAHE, binarize)
-      4. Run OCR (Tesseract → EasyOCR fallback)
-      5. Prefix each block's label with page number: "pg{page}_b{block}"
-
-    Parameters
-    ----------
-    file_bytes : bytes
-        Raw PDF bytes.
-    filename : str
-        Original filename.
-    request_id : str
-        Tracing ID.
-
-    Returns
-    -------
-    ExtractionResult
-        Merged extraction result. pages_count = actual PDF page count.
-        extraction_method = "ocr".
-
-    Notes
-    -----
-    Pages that yield no OCR results (e.g. blank pages) are skipped
-    silently. If ALL pages yield no text, TEXT_NOT_FOUND is raised.
+    Route for SCANNED_PDF documents (and multi-page handwritten PDFs).
     """
     logger.info(
-        "Routing to scanned PDF OCR extraction",
+        "Routing to scanned PDF OCR extraction (mode=%s, lang=%s)",
+        mode,
+        lang,
         extra={"request_id": request_id},
     )
 
@@ -356,6 +391,8 @@ def _extract_scanned_pdf_path(
             page_index=page_index,
             filename=filename,
             request_id=request_id,
+            mode=mode,
+            lang=lang,
         )
         # Set the correct page number for traceability
         for item in page_items:
@@ -381,9 +418,10 @@ def _extract_scanned_pdf_path(
             "Document quality may be too low for OCR."
         )
 
+    method = "ocr_trocr" if mode == "handwritten" else "ocr"
     return ExtractionResult(
         pages_count=pages_count,
-        extraction_method="ocr",
+        extraction_method=method,
         content=all_items,
     )
 
@@ -394,31 +432,11 @@ def _process_pdf_page(
     filename: str,
     *,
     request_id: str = "-",
+    mode: str = "auto",
+    lang: str = "auto",
 ) -> list[ContentItem]:
     """
     Render a single PDF page to an image and run OCR on it.
-
-    Parameters
-    ----------
-    pdf : pymupdf.Document
-        Open PyMuPDF document.
-    page_index : int
-        Zero-indexed page number to process.
-    filename : str
-        Original filename (for logging only).
-    request_id : str
-        Tracing ID.
-
-    Returns
-    -------
-    list[ContentItem]
-        OCR results for this page. Empty list if the page yields no text
-        (blank page or page too degraded for OCR — silently skipped).
-
-    Notes
-    -----
-    We use PyMuPDF's Matrix to set the render resolution. The zoom factor
-    _PDF_ZOOM converts 72 DPI (PDF base unit) to PDF_RENDER_DPI (150 DPI).
     """
     page = pdf[page_index]
 
@@ -437,17 +455,23 @@ def _process_pdf_page(
     import cv2
     bgr_array = cv2.cvtColor(img_array, cv2.COLOR_RGB2BGR)
 
-    # Preprocess the page image
-    # source_dpi=PDF_RENDER_DPI because we just rendered at that DPI
-    preprocessed = preprocess(
-        bgr_array,
-        source_dpi=PDF_RENDER_DPI,
-        request_id=request_id,
-    )
+    # Preprocess the page image: use HTR pipeline if handwritten
+    if mode == "handwritten":
+        preprocessed = preprocess_htr(
+            bgr_array,
+            source_dpi=PDF_RENDER_DPI,
+            request_id=request_id,
+        )
+    else:
+        preprocessed = preprocess(
+            bgr_array,
+            source_dpi=PDF_RENDER_DPI,
+            request_id=request_id,
+        )
 
     # Run OCR — silently skip pages that produce no text
     try:
-        page_result = extract_ocr(preprocessed, filename, request_id=request_id)
+        page_result = extract_ocr(preprocessed, filename, request_id=request_id, mode=mode, lang=lang)
         items = page_result.content
     except ValueError:
         # TEXT_NOT_FOUND or OCR_LOW_CONFIDENCE on a single page is not fatal
@@ -467,3 +491,4 @@ def _process_pdf_page(
     )
 
     return items
+

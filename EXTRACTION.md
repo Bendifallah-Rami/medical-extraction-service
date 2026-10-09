@@ -18,6 +18,7 @@ This document provides a comprehensive technical breakdown of how extraction wor
    - [6-Step Image Preprocessing Pipeline](#6-step-image-preprocessing-pipeline)
    - [Dual-Engine OCR: Tesseract with EasyOCR Fallback](#dual-engine-ocr-tesseract-with-easyocr-fallback)
    - [Heuristic Table Reconstruction for OCR](#heuristic-table-reconstruction-for-ocr)
+   - [Handwritten Text Recognition (HTR) with TrOCR](#handwritten-text-recognition-htr-with-trocr)
 6. [Arabic & Multilingual Bi-directional (Bidi) Text Correction](#6-arabic--multilingual-bi-directional-bidi-text-correction)
    - [The PDF Character Storage Problem](#the-pdf-character-storage-problem)
    - [Why Standard Bidi Tools Fail Here](#why-standard-bidi-tools-fail-here)
@@ -236,6 +237,58 @@ Because OCR does not have vector PDF line information, tables appear as unstruct
 2. If 3 or more consecutive value blocks occur, `try_reconstruct_table()` parses each line by splitting on 2 or more spaces (`\s{2,}`) or tabs (`\t+`).
 3. If more than half the lines share a consistent column count ($\ge 2$), wrapped lines are folded into the preceding row.
 4. The blocks are merged into a single `ContentItem` with `type="table"`, text formatted as TSV, and average confidence score.
+
+### Handwritten Text Recognition (HTR) with TrOCR
+
+Standard OCR engines (Tesseract / EasyOCR) fail on doctor handwriting, prescriptions (*ordonnances*), and cursive annotations. To overcome this limitation, the service includes a dedicated HTR engine based on **Microsoft TrOCR** ([`app/ocr/trocr_extractor.py`](file:///c:/Users/HP/Desktop/projects/medical-extraction-service/app/ocr/trocr_extractor.py)).
+
+#### Architecture & Pipeline
+1. **HTR Preprocessing** ([`preprocess_htr`](file:///c:/Users/HP/Desktop/projects/medical-extraction-service/app/ocr/preprocessor.py)):
+   - Resizes low-DPI scans to 300 DPI.
+   - Applies safe deskewing and CLAHE contrast enhancement for faint pencil/pen ink.
+   - **Bypasses global Otsu binarization**: Vision Transformers expect continuous grayscale or RGB gradients. 1-bit binary thresholding destroys delicate cursive ligatures and ink pressure variations.
+2. **Advanced Line Segmentation**:
+   - **Vertical Line Subtraction (`_remove_vertical_lines`)**: Morphologically extracts and removes vertical table borders, column separators, and stamp margins so they do not connect horizontal text rows into giant boxes.
+   - **Rule Suppression (`_remove_horizontal_rules`)**: Suppresses printed horizontal lines (e.g. ruled prescription pads or notebook paper).
+   - **Horizontal Dilation**: Groups characters into clean single-line ribbons without crossing rows.
+   - **Projection-Profile Tall Box Splitting (`_split_tall_box`)**: For touching handwriting rows (ascenders/descenders), computes row-wise pixel density profiles to detect valleys and split merged lines at the natural baseline cut-point.
+   - **Natural Reading Order Sorting**: Clusters boxes into horizontal line bands, sorting left-to-right for Latin or right-to-left for Arabic (`_sort_reading_order`).
+3. **Vision Transformer Recognition & Script Routing**:
+   - **Latin Checkpoint**: Default [`microsoft/trocr-base-handwritten`](https://huggingface.co/microsoft/trocr-base-handwritten) for French and English doctor handwriting.
+   - **Arabic Checkpoint**: Configurable via `TROCR_ARABIC_MODEL_NAME` (default [`RayR1/trocr-base-arabic-handwritten`](https://huggingface.co/RayR1/trocr-base-arabic-handwritten)).
+   - **Automatic Language Routing**: `resolve_trocr_model(lang)` dynamically activates the Arabic Vision Transformer when `lang="ar"` or Arabic script is detected.
+   - **Arabic Bidi Normalization**: Automatically runs `reconstruct_line_text()` on generated Arabic text to ensure standard logical Unicode order.
+   - **Graceful Degradation**: If TrOCR model loading fails (e.g., offline server without pre-cached weights), the pipeline gracefully falls back to EasyOCR in HTR mode rather than crashing.
+4. **Downstream MS2 Translation Mapping for Prescriptions**:
+   - In unlabelled handwritten prescriptions (without formal printed headers), medications and dosages (e.g. `500mg`, `1 cp x 2/j`, `1 sachet matin et soir`) are automatically categorized under `"prescription"` in `content`.
+   - Handwritten doctor clinical notes and observations are categorized under `"notes"` in `content`.
+   - Complete visual bounding box geometry is preserved in `_metadata.blocks` for MS3 layout reconstruction.
+
+#### Invocation Examples
+Clients can explicitly request handwriting recognition and specify script via form parameters:
+
+**1. French Handwritten Prescription:**
+```bash
+curl -X POST "http://localhost:8000/extract/document" \
+  -F "file=@ordonnance_manuscrite.png" \
+  -F "mode=handwritten" \
+  -F "lang=fr"
+```
+
+**2. Arabic Handwritten Prescription:**
+```bash
+curl -X POST "http://localhost:8000/extract/document" \
+  -F "file=@ordonnance_arabe.jpg" \
+  -F "mode=handwritten" \
+  -F "lang=ar"
+```
+
+**3. Automatic Mode:**
+```bash
+curl -X POST "http://localhost:8000/extract/document" \
+  -F "file=@document.pdf" \
+  -F "mode=auto"
+```
 
 ---
 

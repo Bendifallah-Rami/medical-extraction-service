@@ -18,6 +18,7 @@ dependencies = [
     "pillow>=12.3.0",
     "langdetect>=1.0.9",
     "python-bidi>=0.6.11",
+    "transformers>=5.18.0",
 ]
 
 
