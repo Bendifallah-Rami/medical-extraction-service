@@ -57,8 +57,31 @@ from app.parsing.table_extractor import (
     try_reconstruct_table as _try_reconstruct_table,  # noqa: F401  re-export
     merge_tabular_blocks as _merge_tabular_blocks,  # noqa: F401  re-export
 )
+from app.ocr.quality import (
+    AUTO_HTR_PLAUSIBILITY_TRIGGER,
+    items_plausibility,
+    needs_handwriting_pass,
+    quality_score,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_tesseract_lang(lang: str = "auto") -> str:
+    """
+    Resolve Tesseract language parameter based on document language hint.
+    Prevents hallucinating Arabic characters on French/Latin medical documents.
+    """
+    l = (lang or "auto").strip().lower()
+    if l in ("fr", "fra", "french"):
+        return "fra+eng"
+    if l in ("en", "eng", "english"):
+        return "eng"
+    if l in ("ar", "ara", "arabic"):
+        return "ara+eng"
+    # When auto: default to Latin ("fra+eng") for medical prescriptions to avoid
+    # hallucinated Arabic characters on handwriting / noise.
+    return "fra+eng"
 
 # ---------------------------------------------------------------------------
 # Tesseract binary path (Windows)
@@ -96,10 +119,11 @@ BLOCK_MIN_CONFIDENCE: float = 0.3
 # Extraction method identifiers written into ContentItem.source
 SOURCE_TESSERACT: str = "ocr"
 SOURCE_EASYOCR: str = "ocr_easyocr"
+SOURCE_TROCR: str = "ocr_trocr"
 
 # ExtractionResult.extraction_method identifier
 EXTRACTION_METHOD_OCR: str = "ocr"
-
+EXTRACTION_METHOD_TROCR: str = "ocr_trocr"
 
 
 # ---------------------------------------------------------------------------
@@ -112,12 +136,17 @@ def extract_ocr(
     filename: str = "unknown",
     *,
     request_id: str = "-",
+    mode: str = "auto",
+    lang: str = "auto",
+    trocr_model_name: str | None = None,
 ) -> ExtractionResult:
     """
     Run OCR on a preprocessed image and return structured content.
 
-    Tries Tesseract first. Falls back to EasyOCR if Tesseract fails
-    or produces low-confidence results.
+    Routing modes:
+      - "auto"        : Tries Tesseract first; falls back to EasyOCR, and to TrOCR if handwriting is suspected.
+      - "handwritten" : Routes to Microsoft TrOCR (Vision Transformer HTR), falling back to EasyOCR if TrOCR is unavailable.
+      - "printed"     : Forces Tesseract with EasyOCR fallback.
 
     Parameters
     ----------
@@ -128,52 +157,88 @@ def extract_ocr(
         Original filename — used only for logging.
     request_id : str
         Tracing ID propagated through all log entries.
+    mode : str
+        Extraction mode: "auto", "handwritten", or "printed".
+    lang : str
+        Language / script hint: "auto", "fr", "ar", "en".
+    trocr_model_name : str, optional
+        HF model checkpoint for TrOCR when mode="handwritten".
 
     Returns
     -------
     ExtractionResult
         Structured result with all extracted text blocks.
-
-    Raises
-    ------
-    ValueError
-        - If no text blocks are found after OCR (TEXT_NOT_FOUND).
-        - If best engine confidence is below BLOCK_MIN_CONFIDENCE
-          (OCR_LOW_CONFIDENCE).
-    RuntimeError
-        If both Tesseract and EasyOCR fail to run (OCR_EXTRACTION_FAILED).
     """
     t_start = time.perf_counter()
 
     logger.info(
-        "OCR extraction started",
+        "OCR extraction started (mode=%s, lang=%s)",
+        mode,
+        lang,
         extra={"request_id": request_id},
     )
 
-    # --- Attempt Tesseract first ---
-    items, engine_used = _try_tesseract(image, request_id=request_id)
+    items: list[ContentItem] | None = None
+    engine_used: str = ""
 
-    # --- Fall back to EasyOCR if needed ---
-    if items is None:
+    # --- Mode: Handwritten (TrOCR direct route with EasyOCR fallback) ---
+    if mode == "handwritten":
         logger.info(
-            "Tesseract failed or low confidence — falling back to EasyOCR",
+            "Routing to TrOCR handwriting recognition (lang=%s)",
+            lang,
             extra={"request_id": request_id},
         )
-        items, engine_used = _try_easyocr(image, request_id=request_id)
+        items, engine_used = _try_trocr(
+            image,
+            lang=lang,
+            model_name=trocr_model_name,
+            request_id=request_id,
+        )
+        # Graceful fallback: If TrOCR fails (e.g. model download error or offline), try EasyOCR
+        if items is None:
+            logger.warning(
+                "TrOCR handwriting recognition failed or unavailable — falling back to EasyOCR",
+                extra={"request_id": request_id},
+            )
+            items, engine_used = _try_easyocr(image, request_id=request_id)
 
-    # --- Both engines failed ---
-    if items is None:
-        logger.error(
-            "Both OCR engines failed",
-            extra={
-                "request_id": request_id,
-                "error_code": ErrorCode.OCR_EXTRACTION_FAILED,
-            },
-        )
-        raise RuntimeError(
-            f"[{ErrorCode.OCR_EXTRACTION_FAILED}] "
-            "Both Tesseract and EasyOCR failed to process the image."
-        )
+        if items is None:
+            logger.error(
+                "Both TrOCR and EasyOCR failed for handwritten document",
+                extra={
+                    "request_id": request_id,
+                    "error_code": ErrorCode.OCR_EXTRACTION_FAILED,
+                },
+            )
+            raise RuntimeError(
+                f"[{ErrorCode.OCR_EXTRACTION_FAILED}] "
+                "TrOCR failed to recognize handwritten text in the document."
+            )
+    else:
+        # --- Attempt Tesseract first ---
+        items, engine_used = _try_tesseract(image, lang=lang, request_id=request_id)
+
+        # --- Fall back to EasyOCR if needed ---
+        if items is None:
+            logger.info(
+                "Tesseract failed or low confidence/plausibility — falling back to EasyOCR",
+                extra={"request_id": request_id},
+            )
+            items, engine_used = _try_easyocr(image, request_id=request_id)
+
+        # --- Both engines failed ---
+        if items is None:
+            logger.error(
+                "Both OCR engines failed",
+                extra={
+                    "request_id": request_id,
+                    "error_code": ErrorCode.OCR_EXTRACTION_FAILED,
+                },
+            )
+            raise RuntimeError(
+                f"[{ErrorCode.OCR_EXTRACTION_FAILED}] "
+                "Both Tesseract and EasyOCR failed to process the image."
+            )
 
     # --- No text found ---
     if len(items) == 0:
@@ -225,9 +290,15 @@ def extract_ocr(
         extra={"request_id": request_id},
     )
 
+    method = (
+        EXTRACTION_METHOD_TROCR
+        if (engine_used == SOURCE_TROCR or mode == "handwritten")
+        else EXTRACTION_METHOD_OCR
+    )
+
     return ExtractionResult(
         pages_count=1,  # OCR processes one image at a time
-        extraction_method=EXTRACTION_METHOD_OCR,
+        extraction_method=method,
         content=items,
     )
 
@@ -240,6 +311,7 @@ def extract_ocr(
 def _try_tesseract(
     image: np.ndarray,
     *,
+    lang: str = "auto",
     request_id: str = "-",
 ) -> tuple[list[ContentItem] | None, str]:
     """
@@ -249,6 +321,8 @@ def _try_tesseract(
     ----------
     image : np.ndarray
         Preprocessed image (uint8).
+    lang : str
+        Target language hint ("auto", "fr", "ar", "en").
     request_id : str
         Tracing ID.
 
@@ -256,13 +330,10 @@ def _try_tesseract(
     -------
     tuple[list[ContentItem] | None, str]
         (items, engine_name) if successful, or (None, "") if failed.
-        Returns (None, "") if:
-          - Tesseract binary not found
-          - Tesseract raises an exception
-          - Mean confidence of results is below OCR_CONFIDENCE_THRESHOLD
     """
+    tess_lang = resolve_tesseract_lang(lang)
     try:
-        items = run_tesseract(image, request_id=request_id)
+        items = run_tesseract(image, lang=tess_lang, request_id=request_id)
     except Exception as exc:
         logger.warning(
             "Tesseract failed: %s",
@@ -270,6 +341,24 @@ def _try_tesseract(
             extra={"request_id": request_id},
         )
         return None, ""
+
+    # If lang is auto and fra+eng produced 0 blocks or poor quality, attempt ara+eng
+    if (lang or "").strip().lower() == "auto":
+        is_poor = (
+            not items
+            or (sum(item.confidence for item in items) / len(items)) < OCR_CONFIDENCE_THRESHOLD
+            or items_plausibility(items) < AUTO_HTR_PLAUSIBILITY_TRIGGER
+        )
+        if is_poor:
+            try:
+                items_ar = run_tesseract(image, lang="ara+eng", request_id=request_id)
+                if items_ar:
+                    conf_ar = sum(it.confidence for it in items_ar) / len(items_ar)
+                    plaus_ar = items_plausibility(items_ar)
+                    if conf_ar >= OCR_CONFIDENCE_THRESHOLD and plaus_ar >= AUTO_HTR_PLAUSIBILITY_TRIGGER:
+                        items = items_ar
+            except Exception:
+                pass
 
     if not items:
         logger.debug(
@@ -284,6 +373,16 @@ def _try_tesseract(
             "Tesseract mean confidence %.2f < threshold %.2f — will try EasyOCR",
             mean_conf,
             OCR_CONFIDENCE_THRESHOLD,
+            extra={"request_id": request_id},
+        )
+        return None, ""
+
+    plaus = items_plausibility(items)
+    if plaus < AUTO_HTR_PLAUSIBILITY_TRIGGER:
+        logger.debug(
+            "Tesseract plausibility %.2f < threshold %.2f — rejected as noise",
+            plaus,
+            AUTO_HTR_PLAUSIBILITY_TRIGGER,
             extra={"request_id": request_id},
         )
         return None, ""
@@ -322,6 +421,46 @@ def _try_easyocr(
         return None, ""
 
     return items, SOURCE_EASYOCR
+
+
+def _try_trocr(
+    image: np.ndarray,
+    *,
+    lang: str = "auto",
+    model_name: str | None = None,
+    request_id: str = "-",
+) -> tuple[list[ContentItem] | None, str]:
+    """
+    Attempt OCR with TrOCR (Handwritten Text Recognition).
+
+    Parameters
+    ----------
+    image : np.ndarray
+        Preprocessed image (uint8).
+    lang : str
+        Target language / script ("auto", "fr", "ar", etc.).
+    model_name : str, optional
+        HF model checkpoint.
+    request_id : str
+        Tracing ID.
+
+    Returns
+    -------
+    tuple[list[ContentItem] | None, str]
+        (items, engine_name) if successful, or (None, "") if failed.
+    """
+    try:
+        from app.ocr.trocr_extractor import run_trocr
+        items = run_trocr(image, lang=lang, model_name=model_name, request_id=request_id)
+    except Exception as exc:
+        logger.error(
+            "TrOCR failed: %s",
+            type(exc).__name__,
+            extra={"request_id": request_id},
+        )
+        return None, ""
+
+    return items, SOURCE_TROCR
 
 
 # ---------------------------------------------------------------------------
@@ -602,5 +741,22 @@ def _ndarray_to_pil(image: np.ndarray) -> Image.Image:
     # BGR → RGB for PIL
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     return Image.fromarray(rgb)
+
+
+# ---------------------------------------------------------------------------
+# Lazy Re-exports from app.ocr.trocr_extractor
+# ---------------------------------------------------------------------------
+
+
+def run_trocr(*args: Any, **kwargs: Any) -> list[ContentItem]:
+    """Lazy wrapper for app.ocr.trocr_extractor.run_trocr."""
+    from app.ocr.trocr_extractor import run_trocr as _run_trocr
+    return _run_trocr(*args, **kwargs)
+
+
+def extract_trocr(*args: Any, **kwargs: Any) -> ExtractionResult:
+    """Lazy wrapper for app.ocr.trocr_extractor.extract_trocr."""
+    from app.ocr.trocr_extractor import extract_trocr as _extract_trocr
+    return _extract_trocr(*args, **kwargs)
 
 

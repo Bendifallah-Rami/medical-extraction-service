@@ -108,6 +108,67 @@ def is_supported_format(filename: str) -> bool:
     return ext in SUPPORTED_EXTENSIONS
 
 
+def validate_file_content(
+    file_bytes: bytes,
+    filename: str,
+    *,
+    request_id: str = "-",
+) -> None:
+    """
+    Strict validation of file format and binary content security.
+
+    1. Checks that the file extension is in the supported list
+       (PDF, JPEG, PNG, TIFF, BMP, WEBP).
+    2. Inspects initial bytes to reject executables, archives (e.g. OOXML docx
+       masquerading as pdf/png), shell scripts, and HTML files.
+
+    Raises
+    ------
+    ValueError
+        With [UNSUPPORTED_FORMAT] if the file format or content is not accepted.
+    """
+    ext = _get_extension(filename)
+    if ext not in SUPPORTED_EXTENSIONS:
+        logger.warning(
+            "Unsupported format rejected (ext='%s')",
+            ext,
+            extra={
+                "request_id": request_id,
+                "filename_extension": ext or "none",
+                "error_code": ErrorCode.UNSUPPORTED_FORMAT,
+            },
+        )
+        raise ValueError(
+            f"[{ErrorCode.UNSUPPORTED_FORMAT}] "
+            f"File format not supported: '{filename}'. "
+            "Accepted formats: PDF, JPEG, PNG, TIFF, BMP, WEBP."
+        )
+
+    # Disguised / dangerous binary signatures check:
+    # PK\x03\x04: ZIP archive / Office docx / jar
+    # MZ: DOS/Windows PE executable
+    # \x7fELF: Linux ELF executable
+    # #!: script
+    # <html / <!DOCTYPE: HTML/XML web files
+    banned_signatures = (b"MZ", b"\x7fELF", b"#!/", b"<html", b"<!DOCTYPE", b"PK\x03\x04")
+    if file_bytes.startswith(banned_signatures):
+        logger.warning(
+            "Rejected disguised or executable file content (filename='%s', ext='%s')",
+            filename,
+            ext,
+            extra={
+                "request_id": request_id,
+                "filename_extension": ext,
+                "error_code": ErrorCode.UNSUPPORTED_FORMAT,
+            },
+        )
+        raise ValueError(
+            f"[{ErrorCode.UNSUPPORTED_FORMAT}] "
+            f"File content signature is not allowed for '{filename}'. "
+            "Accepted formats: PDF, JPEG, PNG, TIFF, BMP, WEBP."
+        )
+
+
 def detect_document_type(
     file_bytes: bytes,
     filename: str,
