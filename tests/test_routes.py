@@ -133,6 +133,23 @@ class TestExtractDocument:
         assert body["success"] is False
         assert body["error"]["code"] == "UNSUPPORTED_FORMAT"
 
+    def test_file_exceeding_10mb_returns_413_file_too_large(self):
+        """Upload a file > 10 Mo → 413 with FILE_TOO_LARGE error."""
+        # 10 MB + 10 bytes
+        oversized_data = b"0" * (10 * 1024 * 1024 + 10)
+        oversized_file = io.BytesIO(oversized_data)
+        response = client.post(
+            "/extract/document",
+            files={"file": ("large_report.pdf", oversized_file, "application/pdf")},
+            data={"request_id": "err-large-001"},
+        )
+        assert response.status_code == 413
+        body = response.json()
+        assert body["success"] is False
+        assert body["request_id"] == "err-large-001"
+        assert body["error"]["code"] == "FILE_TOO_LARGE"
+        assert "10 MB" in body["error"]["message"]
+
     @patch("app.api.routes.extract_document")
     def test_response_contains_extraction_metadata(self, mock_extract):
         """Successful response includes pages_count and extraction_method."""

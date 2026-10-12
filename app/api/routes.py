@@ -25,6 +25,9 @@ from app.ocr.quality import detect_script_language
 from app.parsing.orchestrator import extract_document
 from app.parsing.ms2_mapper import map_to_ms2_format
 
+# Maximum upload file size: 10 MB (10 Mo = 10,485,760 bytes)
+MAX_FILE_SIZE_BYTES: int = 10 * 1024 * 1024
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -96,8 +99,17 @@ async def extract_document_endpoint(
     # --- Format is validated by the orchestrator ---
     filename = file.filename or ""
 
-    # --- Read bytes & validate non-empty -------------------------------------
+    # --- Read bytes & validate non-empty and max size (10 Mo) ----------------
     file_bytes = await file.read()
+
+    logger.info(
+        "Received extraction request: request_id=%s, file=%s, size=%d bytes, mode=%s, lang=%s",
+        request_id,
+        filename,
+        len(file_bytes),
+        mode,
+        lang,
+    )
 
     if len(file_bytes) == 0:
         raise ExtractionError(
@@ -107,13 +119,24 @@ async def extract_document_endpoint(
             status_code=400,
         )
 
+    if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+        raise ExtractionError(
+            code=ErrorCode.FILE_TOO_LARGE,
+            message=(
+                f"File size exceeds maximum allowed limit of 10 MB "
+                f"({len(file_bytes)} bytes > {MAX_FILE_SIZE_BYTES} bytes)."
+            ),
+            request_id=request_id,
+            status_code=413,
+        )
+
     # --- Call extraction --------------------------------------
     try:
         result: ExtractionResult = extract_document(
             file_bytes, filename, request_id=request_id, mode=mode, lang=lang
         )
     except (ValueError, RuntimeError) as exc:
-        logger.exception("Extraction failed for file '%s'", filename)
+        logger.exception("Extraction failed: request_id=%s, file='%s'", request_id, filename)
         error_msg = str(exc)
         
         # Try to parse the [ERROR_CODE] prefix from the exception message
@@ -131,9 +154,11 @@ async def extract_document_endpoint(
                 if code in (
                     ErrorCode.UNSUPPORTED_FORMAT, 
                     ErrorCode.DOCUMENT_UNREADABLE, 
-                    ErrorCode.TEXT_NOT_FOUND
+                    ErrorCode.TEXT_NOT_FOUND,
                 ):
                     status_code = 400
+                elif code == ErrorCode.FILE_TOO_LARGE:
+                    status_code = 413
                 elif code == ErrorCode.OCR_LOW_CONFIDENCE:
                     status_code = 422
             except ValueError:
@@ -165,6 +190,14 @@ async def extract_document_endpoint(
         request_id=request_id,
         source_language=source_lang,
         target_language="en",
+    )
+
+    logger.info(
+        "Extraction successful: request_id=%s, file=%s, pages=%d, blocks=%d",
+        request_id,
+        filename,
+        result.pages_count,
+        len(result.content),
     )
     
     return ms2_payload

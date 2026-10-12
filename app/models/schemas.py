@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 class ErrorCode(StrEnum):
     """Standard error codes used across MS1."""
 
+    FILE_TOO_LARGE = "FILE_TOO_LARGE"
     UNSUPPORTED_FORMAT = "UNSUPPORTED_FORMAT"
     DOCUMENT_UNREADABLE = "DOCUMENT_UNREADABLE"
     TEXT_NOT_FOUND = "TEXT_NOT_FOUND"

@@ -64,7 +64,12 @@ from app.models.schemas import ContentItem, ErrorCode, ExtractionResult
 from app.ocr.extractor import extract_ocr, EXTRACTION_METHOD_TROCR
 from app.ocr.preprocessor import preprocess, pil_to_cv2, preprocess_htr
 from app.ocr.quality import needs_handwriting_pass, quality_score
-from app.parsing.detector import DocumentType, detect_document_type, is_supported_format
+from app.parsing.detector import (
+    DocumentType,
+    detect_document_type,
+    is_supported_format,
+    validate_file_content,
+)
 from app.parsing.native_extractor import extract_native
 
 logger = logging.getLogger(__name__)
@@ -126,21 +131,8 @@ def extract_document(
     """
     t_start = time.perf_counter()
 
-    # --- Step 1: Format validation ---
-    if not is_supported_format(filename):
-        logger.warning(
-            "Unsupported format rejected",
-            extra={
-                "request_id": request_id,
-                "filename_extension": filename.rsplit(".", 1)[-1] if "." in filename else "none",
-                "error_code": ErrorCode.UNSUPPORTED_FORMAT,
-            },
-        )
-        raise ValueError(
-            f"[{ErrorCode.UNSUPPORTED_FORMAT}] "
-            f"File format not supported: '{filename}'. "
-            "Accepted formats: PDF, JPEG, PNG, TIFF, BMP, WEBP."
-        )
+    # --- Step 1: Format validation & content security ---
+    validate_file_content(file_bytes, filename, request_id=request_id)
 
     # --- Step 2: Document type detection ---
     doc_type = detect_document_type(file_bytes, filename, request_id=request_id)
